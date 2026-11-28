@@ -103,10 +103,10 @@ object WebBridgeScript {
             var FALLBACK_COOLDOWN_MS = 8000;
 
             var wasWorking = false;
-            var idleSince = 0;
-            var lastTextLen = 0;
-            var lastTextChangedAt = 0;
             var lastNotifiedReply = '';
+            var lastSubmittedUserText = '';
+            var observedLatestReply = '';
+            var observedLatestReplySince = 0;
             var bgSnapshot = null;
 
             function isEffectivelyBackground() {
@@ -140,6 +140,30 @@ object WebBridgeScript {
                 }
                 return true;
             }
+
+            // Capture user's outgoing prompt so we never notify on the user's own just-sent message
+            function captureComposerText() {
+                try {
+                    var composer = document.querySelector('textarea, [contenteditable="true"]');
+                    if (!composer) return;
+                    var val = (composer.value || composer.innerText || '').trim().replace(/\s+/g, ' ');
+                    if (val.length >= 2) {
+                        lastSubmittedUserText = val.length > 96 ? val.slice(0, 96) + '…' : val;
+                    }
+                } catch (e) {}
+            }
+
+            try {
+                document.addEventListener('keydown', function(ev) {
+                    if (ev.key === 'Enter' && !ev.shiftKey) {
+                        captureComposerText();
+                    }
+                }, true);
+                document.addEventListener('pointerdown', function(ev) {
+                    var btn = ev.target && ev.target.closest ? ev.target.closest('button, [role="button"]') : null;
+                    if (btn) captureComposerText();
+                }, true);
+            } catch (e) {}
 
             var workingTextRe = /^(working|thinking|running|generating|planning|analyzing|searching|正在工作|思考中|处理中|运行中)(\.{0,3})$/i;
             var stopBtnRe = /\b(stop|cancel generation|abort)\b|停止|取消生成/i;
@@ -181,25 +205,6 @@ object WebBridgeScript {
                 return false;
             }
 
-            function countCompletedMarkers() {
-                var count = 0;
-                try {
-                    var workedRe = /^(worked|thought)\s+for\s+\d+/i;
-                    var els = document.querySelectorAll('button, span, div');
-                    for (var i = 0; i < els.length; i++) {
-                        var el = els[i];
-                        if (el.childElementCount > 2) continue;
-                        var txt = (el.textContent || '').trim();
-                        if (txt.length >= 8 && txt.length <= 36 && workedRe.test(txt)) {
-                            count++;
-                        }
-                    }
-                    var copyBtns = document.querySelectorAll('button[aria-label*="copy" i], button[aria-label*="thumbs" i], button[aria-label*="good response" i]');
-                    count += copyBtns.length;
-                } catch (e) {}
-                return count;
-            }
-
             function extractLatestReplyPreview() {
                 try {
                     var ignoreRe = /^(working|thinking|worked for|thought for|just now|\d+[smhd] ago|copy|good|bad|retry|edit|send|files|photos|camera|folder|mentions|actions|add context|ask anything)/i;
@@ -225,22 +230,19 @@ object WebBridgeScript {
 
             window.__agCaptureBackgroundSnapshot = function() {
                 try {
-                    var textLen = (document.body && document.body.innerText) ? document.body.innerText.length : 0;
+                    var now = Date.now();
                     var workingNow = isAgentWorking();
                     var latestPreview = extractLatestReplyPreview();
                     if (workingNow) {
                         wasWorking = true;
-                        idleSince = 0;
                     }
                     if (latestPreview) {
                         lastNotifiedReply = latestPreview;
+                        observedLatestReply = latestPreview;
+                        observedLatestReplySince = now;
                     }
-                    lastTextLen = textLen;
-                    lastTextChangedAt = Date.now();
                     bgSnapshot = {
-                        capturedAt: Date.now(),
-                        textLen: textLen,
-                        completedMarkers: countCompletedMarkers(),
+                        capturedAt: now,
                         lastReply: latestPreview
                     };
                 } catch (e) {}
@@ -271,74 +273,36 @@ object WebBridgeScript {
                 }
             } catch (e) {}
 
-            // 3b. Unified status checker (called by MutationObserver AND native Kotlin background heartbeat)
+            // 3b. Unified status checker (called by MutationObserver AND native Kotlin 2s background heartbeat)
             var approvalBtnRe = /^(approve|allow|allow once|allow always|accept|proceed|run command|confirm|reject|deny|批准|允许|继续执行|确认执行|同意)$/i;
 
             window.__agCheckStatus = function() {
                 try {
                     var now = Date.now();
                     var workingNow = isAgentWorking();
-                    var currentTextLen = (document.body && document.body.innerText) ? document.body.innerText.length : 0;
+                    var currentReply = extractLatestReplyPreview();
 
-                    if (Math.abs(currentTextLen - lastTextLen) >= 8) {
-                        lastTextLen = currentTextLen;
-                        lastTextChangedAt = now;
-                    }
-
-                    // In foreground, continuously track the latest visible reply so leaving the app never re-notifies on already-read text
+                    // In foreground, continuously sync baseline so leaving never re-notifies on read messages
                     if (!isEffectivelyBackground()) {
-                        if (workingNow) {
-                            wasWorking = true;
-                            idleSince = 0;
-                        } else {
-                            wasWorking = false;
-                            idleSince = 0;
-                            var fgPreview = extractLatestReplyPreview();
-                            if (fgPreview) lastNotifiedReply = fgPreview;
+                        wasWorking = workingNow;
+                        if (currentReply) {
+                            lastNotifiedReply = currentReply;
+                            observedLatestReply = currentReply;
+                            observedLatestReplySince = now;
                         }
                         return;
-                    }
-
-                    if (workingNow) {
-                        wasWorking = true;
-                        idleSince = 0;
-                        return;
-                    }
-
-                    // Case 1: Agent genuinely transitioned from Working -> Idle for >= 2.0s while in background
-                    if (wasWorking) {
-                        if (idleSince === 0) {
-                            idleSince = now;
-                            return;
-                        }
-                        if ((now - idleSince) >= 2000) {
-                            wasWorking = false;
-                            idleSince = 0;
-                            var preview = extractLatestReplyPreview();
-                            var baselineReply = (bgSnapshot && bgSnapshot.lastReply) || '';
-                            bgSnapshot = {
-                                capturedAt: now,
-                                textLen: currentTextLen,
-                                completedMarkers: countCompletedMarkers(),
-                                lastReply: preview || baselineReply
-                            };
-                            if (preview && preview !== lastNotifiedReply && preview !== baselineReply) {
-                                lastNotifiedReply = preview;
-                                maybeSendAlert(
-                                    'Antigravity 任务已完成',
-                                    preview,
-                                    'done:' + preview.slice(0, 48),
-                                    'ag_turn_done',
-                                    'turn_complete'
-                                );
-                            }
-                            return;
-                        }
                     }
 
                     if (!bridge.isSmartFallbackEnabled()) return;
 
-                    // Case 2: Approval dialogs / urgent alerts while in background
+                    if (workingNow) {
+                        wasWorking = true;
+                        observedLatestReply = currentReply;
+                        observedLatestReplySince = now;
+                        return;
+                    }
+
+                    // Check approval dialogs / urgent alerts while in background
                     var dialogs = document.querySelectorAll('[role="alertdialog"], [role="alert"]');
                     for (var i = 0; i < dialogs.length; i++) {
                         var d = dialogs[i];
@@ -351,7 +315,7 @@ object WebBridgeScript {
                         }
                     }
 
-                    // Case 3: Visible approval action buttons while in background
+                    // Check visible approval action buttons while in background
                     var buttons = document.querySelectorAll('button, [role="button"]');
                     for (var j = 0; j < buttons.length; j++) {
                         var b = buttons[j];
@@ -369,33 +333,45 @@ object WebBridgeScript {
                         }
                     }
 
-                    // Case 4: Strict new-reply fallback (only if a brand-new reply text AND new completed marker appeared)
-                    if (bgSnapshot && (now - bgSnapshot.capturedAt) >= 3500) {
-                        var markersNow = countCompletedMarkers();
-                        var replyPreview = extractLatestReplyPreview();
-                        var hasNewMarker = markersNow > bgSnapshot.completedMarkers;
-                        var hasDifferentReply = Boolean(
-                            replyPreview &&
-                            replyPreview !== bgSnapshot.lastReply &&
-                            replyPreview !== lastNotifiedReply
+                    // Track reply stability while idle in background
+                    if (currentReply !== observedLatestReply) {
+                        observedLatestReply = currentReply;
+                        observedLatestReplySince = now;
+                        return;
+                    }
+
+                    // Skip if this text is the user's own just-sent prompt
+                    if (currentReply && lastSubmittedUserText && currentReply === lastSubmittedUserText) {
+                        lastNotifiedReply = currentReply;
+                        if (bgSnapshot) bgSnapshot.lastReply = currentReply;
+                        return;
+                    }
+
+                    // Fire notification once a genuinely new reply has stabilized for >= 1.5s
+                    var baselineReply = (bgSnapshot && bgSnapshot.lastReply) || '';
+                    var isBrandNewReply = Boolean(
+                        currentReply &&
+                        currentReply.length >= 4 &&
+                        currentReply !== lastNotifiedReply &&
+                        currentReply !== baselineReply
+                    );
+                    var stabilized = (now - observedLatestReplySince) >= 1500;
+
+                    if (isBrandNewReply && stabilized) {
+                        var alertTitle = wasWorking ? 'Antigravity 任务已完成' : 'Antigravity 收到新回复';
+                        wasWorking = false;
+                        lastNotifiedReply = currentReply;
+                        bgSnapshot = {
+                            capturedAt: now,
+                            lastReply: currentReply
+                        };
+                        maybeSendAlert(
+                            alertTitle,
+                            currentReply,
+                            'reply:' + currentReply.slice(0, 48),
+                            'ag_turn_done',
+                            'turn_complete'
                         );
-                        var stabilized = (now - lastTextChangedAt) >= 2500;
-                        if (hasNewMarker && hasDifferentReply && stabilized) {
-                            lastNotifiedReply = replyPreview;
-                            bgSnapshot = {
-                                capturedAt: now,
-                                textLen: currentTextLen,
-                                completedMarkers: markersNow,
-                                lastReply: replyPreview
-                            };
-                            maybeSendAlert(
-                                'Antigravity 任务已完成',
-                                replyPreview,
-                                'reply:' + replyPreview.slice(0, 48),
-                                'ag_turn_done',
-                                'turn_complete'
-                            );
-                        }
                     }
                 } catch (e) {}
             };

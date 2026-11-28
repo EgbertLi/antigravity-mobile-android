@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
                     webView.resumeTimers()
                     webView.evaluateJavascript("window.__agCheckStatus && window.__agCheckStatus();", null)
                 } catch (_: Exception) {}
-                mainHandler.postDelayed(this, 3000L)
+                mainHandler.postDelayed(this, 2000L)
             }
         }
     }
@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity() {
     private fun startBackgroundStatusPolling() {
         mainHandler.removeCallbacks(bgStatusCheckRunnable)
         if (isSmartNotifyEnabled() && NotificationHelper.hasNotificationPermission(this)) {
-            mainHandler.postDelayed(bgStatusCheckRunnable, 2500L)
+            mainHandler.postDelayed(bgStatusCheckRunnable, 1500L)
         }
     }
 
