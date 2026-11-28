@@ -115,6 +115,10 @@ class MainActivity : ComponentActivity() {
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var pendingCameraImageUri: Uri? = null
+    @Volatile
+    private var nextUploadMode: String = "files"
+    @Volatile
+    private var nextUploadModeSetAt: Long = 0L
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var pendingWebResources: List<String> = emptyList()
 
@@ -1204,142 +1208,37 @@ class MainActivity : ComponentActivity() {
                 deliverFileUploadResult(null)
                 fileUploadCallback = filePathCallback
 
+                val now = System.currentTimeMillis()
+                val mode = if ((now - nextUploadModeSetAt) <= 5000L) nextUploadMode else "files"
+                nextUploadMode = "files"
+                nextUploadModeSetAt = 0L
+
                 return try {
-                    showUploadSourceDialog(fileChooserParams)
+                    when (mode) {
+                        "photos" -> launchPhotoPicker()
+                        "camera" -> {
+                            if (ContextCompat.checkSelfPermission(
+                                    this@MainActivity,
+                                    Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                            ) {
+                                launchCameraCapture()
+                            } else {
+                                cameraPermissionForCaptureLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        }
+                        else -> {
+                            val contentIntent = buildFileChooserIntent(fileChooserParams)
+                            val chooserTitle = fileChooserParams?.title?.toString()?.takeIf { it.isNotBlank() } ?: "选择文件"
+                            fileChooserLauncher.launch(Intent.createChooser(contentIntent, chooserTitle))
+                        }
+                    }
                     true
                 } catch (_: Exception) {
                     deliverFileUploadResult(null)
                     false
                 }
             }
-        }
-    }
-
-    private fun showUploadSourceDialog(fileChooserParams: WebChromeClient.FileChooserParams?) {
-        val dialog = Dialog(this)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        dialog.setCancelable(true)
-
-        val isDark = isDarkMode()
-        val density = resources.displayMetrics.density
-        val cardBgColor = if (isDark) Color.parseColor("#1E293B") else Color.parseColor("#FFFFFF")
-        val cardBorderColor = if (isDark) Color.parseColor("#334155") else Color.parseColor("#E2E8F0")
-        val itemBgColor = if (isDark) Color.parseColor("#0F172A") else Color.parseColor("#F8FAFC")
-        val titleColor = if (isDark) Color.parseColor("#F8FAFC") else Color.parseColor("#0F172A")
-        val subColor = if (isDark) Color.parseColor("#94A3B8") else Color.parseColor("#64748B")
-
-        var optionChosen = false
-
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(16))
-            background = GradientDrawable().apply {
-                setColor(cardBgColor)
-                cornerRadius = 18 * density
-                setStroke((1 * density).toInt().coerceAtLeast(1), cardBorderColor)
-            }
-        }
-
-        val titleView = TextView(this).apply {
-            text = "选择上传方式"
-            textSize = 17f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(titleColor)
-            setPadding(dp(4), 0, dp(4), dp(14))
-        }
-        card.addView(titleView)
-
-        fun addOption(iconAndTitle: String, desc: String, onClick: () -> Unit) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                background = GradientDrawable().apply {
-                    setColor(itemBgColor)
-                    cornerRadius = 12 * density
-                    setStroke((1 * density).toInt().coerceAtLeast(1), cardBorderColor)
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(10)
-                }
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    optionChosen = true
-                    dialog.dismiss()
-                    onClick()
-                }
-            }
-            val mainText = TextView(this).apply {
-                text = iconAndTitle
-                textSize = 15f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(titleColor)
-            }
-            val descText = TextView(this).apply {
-                text = desc
-                textSize = 12f
-                setTextColor(subColor)
-                setPadding(0, dp(3), 0, 0)
-            }
-            row.addView(mainText)
-            row.addView(descText)
-            card.addView(row)
-        }
-
-        addOption("🖼️  相册照片 / 视频", "直接从系统相册多选截图、照片或视频") {
-            launchPhotoPicker()
-        }
-
-        addOption("📷  拍照上传", "调用相机即时拍摄并上传") {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                launchCameraCapture()
-            } else {
-                cameraPermissionForCaptureLauncher.launch(Manifest.permission.CAMERA)
-            }
-        }
-
-        addOption("📁  本地文件", "从文件管理器选择文档、代码、压缩包等任意文件") {
-            try {
-                val contentIntent = buildFileChooserIntent(fileChooserParams)
-                val chooserTitle = fileChooserParams?.title?.toString()?.takeIf { it.isNotBlank() } ?: "选择文件"
-                fileChooserLauncher.launch(Intent.createChooser(contentIntent, chooserTitle))
-            } catch (_: Exception) {
-                deliverFileUploadResult(null)
-            }
-        }
-
-        val cancelBtn = TextView(this).apply {
-            text = "取消"
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setTextColor(subColor)
-            setPadding(dp(12), dp(8), dp(12), dp(4))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                dialog.cancel()
-            }
-        }
-        card.addView(cancelBtn)
-
-        dialog.setContentView(card)
-        dialog.setOnCancelListener {
-            if (!optionChosen) {
-                deliverFileUploadResult(null)
-            }
-        }
-        dialog.setOnDismissListener {
-            if (!optionChosen) {
-                deliverFileUploadResult(null)
-            }
-        }
-        dialog.show()
-        dialog.window?.let { win ->
-            win.setLayout((resources.displayMetrics.widthPixels * 0.88).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
     }
 
@@ -1553,6 +1452,18 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun isSmartFallbackEnabled(): Boolean {
             return isSmartNotifyEnabled()
+        }
+
+        @JavascriptInterface
+        fun setNextUploadMode(mode: String?) {
+            if (!isTrustedAntigravityUrl(currentWebUrl)) return
+            val normalized = when (mode?.lowercase()) {
+                "photos" -> "photos"
+                "camera" -> "camera"
+                else -> "files"
+            }
+            nextUploadMode = normalized
+            nextUploadModeSetAt = System.currentTimeMillis()
         }
 
         @JavascriptInterface

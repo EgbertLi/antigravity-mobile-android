@@ -627,6 +627,166 @@ object WebBridgeScript {
                     }
                 } catch (e) {}
             };
+
+            // 7. Inject Photos & Camera rows directly into the "Add Context" bottom sheet
+            function makeMonochromeIcon(svgInner) {
+                var ns = 'http://www.w3.org/2000/svg';
+                var svg = document.createElementNS(ns, 'svg');
+                svg.setAttribute('viewBox', '0 0 24 24');
+                svg.setAttribute('width', '18');
+                svg.setAttribute('height', '18');
+                svg.setAttribute('fill', 'none');
+                svg.setAttribute('stroke', 'currentColor');
+                svg.setAttribute('stroke-width', '1.8');
+                svg.setAttribute('stroke-linecap', 'round');
+                svg.setAttribute('stroke-linejoin', 'round');
+                svg.style.flexShrink = '0';
+                svg.innerHTML = svgInner;
+                return svg;
+            }
+
+            function buildInjectedMenuRow(templateRow, idKey, labelText, svgInner, uploadMode, filesBtn) {
+                var row = document.createElement(templateRow.tagName === 'BUTTON' ? 'button' : 'div');
+                if (row.tagName === 'BUTTON') {
+                    row.type = 'button';
+                } else {
+                    row.setAttribute('role', templateRow.getAttribute('role') || 'button');
+                    row.tabIndex = 0;
+                }
+                row.setAttribute('data-ag-injected', idKey);
+                row.className = templateRow.className;
+
+                // Mirror exact visual rhythm from the native Files row
+                var cs = window.getComputedStyle(templateRow);
+                row.style.display = cs.display === 'none' ? 'flex' : cs.display;
+                row.style.alignItems = 'center';
+                row.style.width = '100%';
+                row.style.boxSizing = 'border-box';
+                row.style.background = 'transparent';
+                row.style.border = 'none';
+                row.style.textAlign = 'left';
+                row.style.cursor = 'pointer';
+                if (cs.padding) row.style.padding = cs.padding;
+                if (cs.gap && cs.gap !== 'normal') {
+                    row.style.gap = cs.gap;
+                } else {
+                    row.style.gap = '12px';
+                }
+                if (cs.minHeight) row.style.minHeight = cs.minHeight;
+                if (cs.fontSize) row.style.fontSize = cs.fontSize;
+                if (cs.fontFamily) row.style.fontFamily = cs.fontFamily;
+                if (cs.color) row.style.color = cs.color;
+
+                var iconWrap = document.createElement('span');
+                iconWrap.style.display = 'inline-flex';
+                iconWrap.style.alignItems = 'center';
+                iconWrap.style.justifyContent = 'center';
+                iconWrap.style.width = '20px';
+                iconWrap.style.height = '20px';
+                iconWrap.style.flexShrink = '0';
+                iconWrap.style.opacity = '0.82';
+                iconWrap.appendChild(makeMonochromeIcon(svgInner));
+
+                var labelSpan = document.createElement('span');
+                labelSpan.textContent = labelText;
+
+                row.appendChild(iconWrap);
+                row.appendChild(labelSpan);
+
+                row.addEventListener('click', function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    try {
+                        bridge.setNextUploadMode(uploadMode);
+                    } catch (e) {}
+                    // Cleanly remove injected siblings before React unmounts the menu sheet
+                    try {
+                        var parent = row.parentElement;
+                        if (parent) {
+                            var injected = parent.querySelectorAll('[data-ag-injected]');
+                            for (var k = 0; k < injected.length; k++) {
+                                injected[k].remove();
+                            }
+                        }
+                    } catch (e) {}
+                    try {
+                        filesBtn.click();
+                    } catch (e) {}
+                });
+
+                return row;
+            }
+
+            function injectAddContextOptions() {
+                try {
+                    // Locate clickable "Files" item inside the "Add Context" sheet
+                    var items = document.querySelectorAll('button, [role="menuitem"], [role="button"], li');
+                    for (var i = 0; i < items.length; i++) {
+                        var el = items[i];
+                        if (el.getAttribute('data-ag-injected')) continue;
+                        var text = (el.innerText || '').trim();
+                        if (!/^(files|文件)$/i.test(text)) continue;
+                        if (!isElVisible(el)) continue;
+
+                        // Confirm this row belongs to the Add Context sheet (check ancestor contains "Add Context" or "Folder"/"Mentions")
+                        var container = el.parentElement;
+                        var ancestor = container;
+                        var isAddContext = false;
+                        for (var depth = 0; depth < 4 && ancestor; depth++) {
+                            var aText = (ancestor.innerText || '');
+                            if (/add context/i.test(aText) || (/folder/i.test(aText) && /mentions/i.test(aText))) {
+                                isAddContext = true;
+                                break;
+                            }
+                            ancestor = ancestor.parentElement;
+                        }
+                        if (!isAddContext || !container) continue;
+
+                        // Skip if already injected in this sheet instance
+                        if (container.querySelector('[data-ag-injected="photos"]')) continue;
+
+                        // Ensure clicking the original Files button explicitly uses file manager mode
+                        if (!el.getAttribute('data-ag-files-hooked')) {
+                            el.setAttribute('data-ag-files-hooked', '1');
+                            el.addEventListener('click', function() {
+                                try {
+                                    // Only reset to 'files' if this was a direct user click (not triggered by our Photos/Camera row)
+                                    // isTrusted is true for real finger taps and false for programmatic filesBtn.click()
+                                } catch (e) {}
+                            }, true);
+                            el.addEventListener('pointerdown', function() {
+                                try { bridge.setNextUploadMode('files'); } catch (e) {}
+                            }, true);
+                        }
+
+                        var photoSvg = '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L7 18"/>';
+                        var cameraSvg = '<path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8z"/><circle cx="12" cy="13" r="3.5"/>';
+
+                        var photosRow = buildInjectedMenuRow(el, 'photos', 'Photos', photoSvg, 'photos', el);
+                        var cameraRow = buildInjectedMenuRow(el, 'camera', 'Camera', cameraSvg, 'camera', el);
+
+                        // Insert right after Files: Files -> Photos -> Camera -> Folder -> Mentions -> Actions
+                        el.insertAdjacentElement('afterend', cameraRow);
+                        el.insertAdjacentElement('afterend', photosRow);
+                    }
+                } catch (e) {}
+            }
+
+            try {
+                if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+                    var menuInjectTimer = null;
+                    new MutationObserver(function() {
+                        if (menuInjectTimer !== null) return;
+                        menuInjectTimer = setTimeout(function() {
+                            menuInjectTimer = null;
+                            injectAddContextOptions();
+                        }, 60);
+                    }).observe(document.documentElement, {
+                        childList: true,
+                        subtree: true
+                    });
+                }
+            } catch (e) {}
         })();
     """.trimIndent()
 }
