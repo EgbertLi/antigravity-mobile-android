@@ -1,5 +1,6 @@
 package com.example.antigravity
 
+import android.Manifest
 import android.animation.Animator
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
@@ -7,8 +8,11 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -18,9 +22,13 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
+import android.provider.Settings
 import android.text.InputType
+import android.util.Base64
 import android.view.*
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.webkit.*
@@ -29,18 +37,29 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : ComponentActivity() {
 
     companion object {
-        private const val PREFS_NAME = "antigravity_prefs"
+        const val PREFS_NAME = "antigravity_prefs"
+        const val KEY_KEEP_ALIVE_ENABLED = "keep_alive_enabled"
+        const val KEY_SMART_NOTIFY_ENABLED = "smart_notify_enabled"
         private const val KEY_SESSION_URL = "session_target_url"
+        private const val KEY_NOTIFICATION_PROMPTED = "notification_prompted"
         private const val DEFAULT_TEMPLATE_URL = "https://antigravity.google.com"
         private const val SPLASH_FALLBACK_TIMEOUT_MS = 3500L
         private const val SPLASH_FADE_DURATION_MS = 260L
+        private const val MAX_BLOB_DOWNLOAD_BYTES = 50 * 1024 * 1024
         private const val CHROME_UA =
             "Mozilla/5.0 (Linux; Android 14; 25102RKBEC) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.107 Mobile Safari/537.36"
     }
@@ -51,12 +70,69 @@ class MainActivity : ComponentActivity() {
     private var splashAnimators: MutableList<Animator> = mutableListOf()
     private var splashDismissed = false
 
+    @Volatile
+    private var isAppInBackground = false
+
+    @Volatile
+    private var currentWebUrl: String = DEFAULT_TEMPLATE_URL
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val splashTimeoutRunnable = Runnable {
         dismissSplashOverlay()
     }
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var pendingWebResources: List<String> = emptyList()
+
+    private val webPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val request = pendingWebPermissionRequest
+        val requestedResources = pendingWebResources
+        pendingWebPermissionRequest = null
+        pendingWebResources = emptyList()
+        if (request == null) return@registerForActivityResult
+
+        val allowed = mutableListOf<String>()
+        for (res in requestedResources) {
+            when (res) {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                    val ok = grants[Manifest.permission.RECORD_AUDIO] == true ||
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    if (ok) allowed.add(res)
+                }
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                    val ok = grants[Manifest.permission.CAMERA] == true ||
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    if (ok) allowed.add(res)
+                }
+                PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> allowed.add(res)
+            }
+        }
+
+        try {
+            if (allowed.isNotEmpty()) {
+                request.grant(allowed.toTypedArray())
+            } else {
+                request.deny()
+                Toast.makeText(this, "未授予麦克风/相机权限，语音或拍摄功能暂不可用", Toast.LENGTH_SHORT).show()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (isKeepAliveEnabled()) {
+                KeepAliveService.start(this)
+            }
+            Toast.makeText(this, "已开启系统通知提醒", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "未开启通知权限，可在系统设置中随时打开", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -103,6 +179,8 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        NotificationHelper.ensureChannels(this)
 
         val isDark = isDarkMode()
         val adaptiveBgColor = if (isDark) Color.parseColor("#0F172A") else Color.parseColor("#FFFFFF")
@@ -153,6 +231,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setupWebView()
+        initNotificationsAndKeepAlive()
 
         // Safety fallback timeout for splash dismissal (3.5s)
         mainHandler.postDelayed(splashTimeoutRunnable, SPLASH_FALLBACK_TIMEOUT_MS)
@@ -163,12 +242,64 @@ class MainActivity : ComponentActivity() {
         } else {
             val savedUrl = getSavedSessionUrl()
             if (!savedUrl.isNullOrBlank()) {
+                currentWebUrl = savedUrl
                 webView.loadUrl(savedUrl)
             } else {
                 dismissSplashOverlay(immediate = true)
                 showSessionConfigDialog(isFirstLaunch = true)
             }
         }
+    }
+
+    private fun initNotificationsAndKeepAlive() {
+        if (NotificationHelper.hasNotificationPermission(this)) {
+            if (isKeepAliveEnabled()) {
+                KeepAliveService.start(this)
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(KEY_NOTIFICATION_PROMPTED, false)) {
+                prefs.edit().putBoolean(KEY_NOTIFICATION_PROMPTED, true).apply()
+                mainHandler.postDelayed({
+                    if (!isFinishing && !isDestroyed) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }, 1200L)
+            }
+        }
+    }
+
+    private fun isKeepAliveEnabled(): Boolean {
+        return getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_KEEP_ALIVE_ENABLED, true)
+    }
+
+    private fun setKeepAliveEnabled(enabled: Boolean) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_KEEP_ALIVE_ENABLED, enabled)
+            .apply()
+        if (enabled) {
+            if (NotificationHelper.hasNotificationPermission(this)) {
+                KeepAliveService.start(this)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            KeepAliveService.stop(this)
+        }
+    }
+
+    private fun isSmartNotifyEnabled(): Boolean {
+        return getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SMART_NOTIFY_ENABLED, true)
+    }
+
+    private fun setSmartNotifyEnabled(enabled: Boolean) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SMART_NOTIFY_ENABLED, enabled)
+            .apply()
     }
 
     private fun createSplashOverlay(isDark: Boolean, bgColor: Int): FrameLayout {
@@ -428,10 +559,18 @@ class MainActivity : ComponentActivity() {
         val context = this
         val density = resources.displayMetrics.density
 
+        val scrollWrapper = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
         // Root Dialog Card Container (Sleek Dark OLED Theme)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(24), dp(24), dp(24))
+            setPadding(dp(22), dp(22), dp(22), dp(22))
             val bg = GradientDrawable().apply {
                 setColor(Color.parseColor("#1E293B")) // Slate 800
                 cornerRadius = 16 * density
@@ -455,10 +594,10 @@ class MainActivity : ComponentActivity() {
 
         // Subtitle / Instruction
         val subtitleView = TextView(context).apply {
-            text = "Paste your Antigravity session URL below. Tip: Tap with 3 fingers on screen anytime to reopen this menu."
-            textSize = 13f
+            text = "三指轻点屏幕随时打开此菜单（支持语音麦克风、文件下载与后台系统通知）"
+            textSize = 12.5f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, dp(8), 0, dp(16))
+            setPadding(0, dp(6), 0, dp(14))
             setLineSpacing(0f, 1.2f)
         }
         card.addView(subtitleView)
@@ -491,10 +630,10 @@ class MainActivity : ComponentActivity() {
 
         // Helper button: "Use Default Template"
         val templateBtn = TextView(context).apply {
-            text = "Use Default Template: antigravity.google.com"
+            text = "使用默认地址: antigravity.google.com"
             textSize = 12f
             setTextColor(Color.parseColor("#60A5FA"))
-            setPadding(0, dp(10), 0, dp(14))
+            setPadding(0, dp(8), 0, dp(12))
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -504,10 +643,140 @@ class MainActivity : ComponentActivity() {
         }
         card.addView(templateBtn)
 
+        // Notification & Keep-Alive Settings Box
+        val notifyBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0F172A"))
+                cornerRadius = 10 * density
+                setStroke((1 * density).toInt(), Color.parseColor("#334155"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(12)
+            }
+        }
+
+        val keepAliveRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(6))
+        }
+        val keepAliveLabel = TextView(context).apply {
+            text = "🔔 后台保活与系统推送"
+            textSize = 13f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val keepAliveSwitch = Switch(context).apply {
+            isChecked = isKeepAliveEnabled() && NotificationHelper.hasNotificationPermission(context)
+            setOnCheckedChangeListener { _, checked ->
+                setKeepAliveEnabled(checked)
+            }
+        }
+        keepAliveRow.addView(keepAliveLabel)
+        keepAliveRow.addView(keepAliveSwitch)
+        notifyBox.addView(keepAliveRow)
+
+        val smartRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(2))
+        }
+        val smartLabel = TextView(context).apply {
+            text = "🧠 后台智能审批/状态兜底提醒"
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val smartSwitch = Switch(context).apply {
+            isChecked = isSmartNotifyEnabled()
+            setOnCheckedChangeListener { _, checked ->
+                setSmartNotifyEnabled(checked)
+            }
+        }
+        smartRow.addView(smartLabel)
+        smartRow.addView(smartSwitch)
+        notifyBox.addView(smartRow)
+        card.addView(notifyBox)
+
+        // Quick Tools Row: Reload | Test Notification | Battery Optimization
+        val quickRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(12)
+            }
+        }
+
+        fun makeChipButton(label: String, onClick: () -> Unit): TextView {
+            return TextView(context).apply {
+                text = label
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#E2E8F0"))
+                setPadding(dp(8), dp(9), dp(8), dp(9))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#0F172A"))
+                    cornerRadius = 8 * density
+                    setStroke((1 * density).toInt(), Color.parseColor("#334155"))
+                }
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(6)
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+            }
+        }
+
+        val reloadChip = makeChipButton("🔄 刷新") {
+            dialog.dismiss()
+            webView.reload()
+            applyImmersiveFullScreen()
+        }
+        val testNotifyChip = makeChipButton("🧪 测试通知") {
+            if (!NotificationHelper.hasNotificationPermission(context)) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    openAppNotificationSettings()
+                }
+            } else {
+                val sent = NotificationHelper.showAlertNotification(
+                    context = context,
+                    rawTitle = "Antigravity 系统通知已就绪",
+                    rawBody = "这是一条测试推送：任务完成或等待审批时会以系统弹窗提醒你。",
+                    tag = "ag_test_alert",
+                    bypassDedup = true
+                )
+                Toast.makeText(
+                    context,
+                    if (sent) "已发送测试通知，请查看顶部/锁屏通知栏" else "通知发送失败，请检查系统通知权限",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        val batteryChip = makeChipButton("⚡ 电池优化") {
+            openBatteryOptimizationSettings()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+        }
+
+        quickRow.addView(reloadChip)
+        quickRow.addView(testNotifyChip)
+        quickRow.addView(batteryChip)
+        card.addView(quickRow)
+
         // Account Switch & Reset Actions
         val accountActions = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(16))
+            setPadding(0, 0, 0, dp(14))
         }
 
         val switchAccountBtn = TextView(context).apply {
@@ -596,6 +865,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 saveSessionUrl(url)
+                currentWebUrl = url
                 webView.loadUrl(url)
                 dialog.dismiss()
                 applyImmersiveFullScreen()
@@ -604,7 +874,8 @@ class MainActivity : ComponentActivity() {
         buttonRow.addView(connectBtn)
         card.addView(buttonRow)
 
-        dialog.setContentView(card)
+        scrollWrapper.addView(card)
+        dialog.setContentView(scrollWrapper)
 
         dialog.setOnDismissListener {
             applyImmersiveFullScreen()
@@ -627,6 +898,60 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openAppNotificationSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "请前往系统设置中开启通知权限", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            startActivity(intent)
+            Toast.makeText(this, "将 Antigravity 设为“无限制”可大幅提升后台推送稳定性", Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            try {
+                val appSettings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(appSettings)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun isTrustedAntigravityUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val uri = try {
+            Uri.parse(url)
+        } catch (_: Exception) {
+            return false
+        }
+        val scheme = uri.scheme?.lowercase() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host == "localhost" || host == "127.0.0.1") return true
+        if (scheme != "https") return false
+        if (host == "antigravity.google.com" || host == "antigravity.google" || host.endsWith(".google.com")) {
+            return true
+        }
+        val savedHost = try {
+            getSavedSessionUrl()?.let { Uri.parse(it).host?.lowercase() }
+        } catch (_: Exception) {
+            null
+        }
+        return !savedHost.isNullOrBlank() && host == savedHost
+    }
+
+    private fun syncBackgroundFlagToWebView(inBackground: Boolean) {
+        try {
+            webView.evaluateJavascript("window.__agInBackground = $inBackground;", null)
+        } catch (_: Exception) {}
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView() {
         val settings = webView.settings
@@ -642,6 +967,7 @@ class MainActivity : ComponentActivity() {
         settings.allowFileAccess = true
         settings.setSupportMultipleWindows(false)
         settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.mediaPlaybackRequiresUserGesture = false
 
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.userAgentString = CHROME_UA
@@ -650,19 +976,38 @@ class MainActivity : ComponentActivity() {
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
 
+        webView.addJavascriptInterface(AntigravityJsBridge(), "AntigravityNative")
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            handleWebDownload(url, userAgent, contentDisposition, mimeType)
+        }
+
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                if (!url.isNullOrBlank()) {
+                    currentWebUrl = url
+                }
+                if (isTrustedAntigravityUrl(url)) {
+                    view?.evaluateJavascript(WebBridgeScript.NOTIFICATION_AND_DOWNLOAD_SHIM_JS, null)
+                }
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
                 dismissSplashOverlay()
+                if (isTrustedAntigravityUrl(url)) {
+                    view?.evaluateJavascript(WebBridgeScript.NOTIFICATION_AND_DOWNLOAD_SHIM_JS, null)
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 dismissSplashOverlay()
+
+                if (!url.isNullOrBlank()) {
+                    currentWebUrl = url
+                }
 
                 CookieManager.getInstance().flush()
 
@@ -682,14 +1027,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                if (isTrustedAntigravityUrl(url)) {
+                    view?.evaluateJavascript(WebBridgeScript.NOTIFICATION_AND_DOWNLOAD_SHIM_JS, null)
+                    syncBackgroundFlagToWebView(isAppInBackground)
+                }
+
                 // Inject AGY chat panel auto-expansion script
                 view?.evaluateJavascript(
                     """
                     (function() {
                         // 1. Hide scrollbars
-                        var style = document.createElement('style');
-                        style.textContent = '::-webkit-scrollbar { display: none !important; }';
-                        document.head.appendChild(style);
+                        if (!document.getElementById('ag-hide-scrollbar')) {
+                            var style = document.createElement('style');
+                            style.id = 'ag-hide-scrollbar';
+                            style.textContent = '::-webkit-scrollbar { display: none !important; }';
+                            document.head.appendChild(style);
+                        }
 
                         // 2. Auto-expand AGY panel if on desktop download welcome screen
                         setTimeout(function() {
@@ -736,11 +1089,39 @@ class MainActivity : ComponentActivity() {
                 if (url.startsWith("http://") || url.startsWith("https://")) {
                     return false
                 }
+                if (url.startsWith("mailto:") || url.startsWith("tel:") || url.startsWith("intent:")) {
+                    return try {
+                        val intent = if (url.startsWith("intent:")) {
+                            Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                        } else {
+                            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        }
+                        startActivity(intent)
+                        true
+                    } catch (_: Exception) {
+                        true
+                    }
+                }
                 return false
             }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                runOnUiThread {
+                    handleWebPermissionRequest(request)
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                super.onPermissionRequestCanceled(request)
+                if (pendingWebPermissionRequest === request) {
+                    pendingWebPermissionRequest = null
+                    pendingWebResources = emptyList()
+                }
+            }
+
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
@@ -765,6 +1146,194 @@ class MainActivity : ComponentActivity() {
                     false
                 }
             }
+        }
+    }
+
+    private fun handleWebPermissionRequest(request: PermissionRequest) {
+        val originStr = request.origin?.toString()
+        if (!isTrustedAntigravityUrl(originStr)) {
+            try { request.deny() } catch (_: Exception) {}
+            return
+        }
+
+        val supportedResources = request.resources.filter {
+            it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                it == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+        }
+        if (supportedResources.isEmpty()) {
+            try { request.deny() } catch (_: Exception) {}
+            return
+        }
+
+        val missingPermissions = mutableListOf<String>()
+        if (supportedResources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
+            missingPermissions.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (supportedResources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+        ) {
+            missingPermissions.add(Manifest.permission.CAMERA)
+        }
+
+        if (missingPermissions.isEmpty()) {
+            try {
+                request.grant(supportedResources.toTypedArray())
+            } catch (_: Exception) {}
+        } else {
+            try { pendingWebPermissionRequest?.deny() } catch (_: Exception) {}
+            pendingWebPermissionRequest = request
+            pendingWebResources = supportedResources
+            webPermissionLauncher.launch(missingPermissions.toTypedArray())
+        }
+    }
+
+    private fun handleWebDownload(
+        url: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?
+    ) {
+        if (url.isNullOrBlank()) return
+        val safeMime = mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        val guessedName = sanitizeFileName(URLUtil.guessFileName(url, contentDisposition, safeMime))
+
+        when {
+            url.startsWith("blob:") -> {
+                val jsCall = "window.__agDownloadBlob && window.__agDownloadBlob(" +
+                    "${JSONObject.quote(url)}, ${JSONObject.quote(guessedName)}, ${JSONObject.quote(safeMime)});"
+                webView.evaluateJavascript(jsCall, null)
+            }
+            url.startsWith("data:") -> {
+                saveBase64DataUrlAsync(url, guessedName, safeMime)
+            }
+            url.startsWith("http://") || url.startsWith("https://") -> {
+                try {
+                    val request = DownloadManager.Request(Uri.parse(url)).apply {
+                        setMimeType(safeMime)
+                        val cookies = CookieManager.getInstance().getCookie(url)
+                        if (!cookies.isNullOrBlank()) {
+                            addRequestHeader("Cookie", cookies)
+                        }
+                        addRequestHeader("User-Agent", userAgent?.takeIf { it.isNotBlank() } ?: CHROME_UA)
+                        setTitle(guessedName)
+                        setDescription("Antigravity 文件下载")
+                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, guessedName)
+                    }
+                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                    dm.enqueue(request)
+                    Toast.makeText(this, "开始下载: $guessedName", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    Toast.makeText(this, "下载失败，请检查存储权限或网络状态", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun sanitizeFileName(raw: String?): String {
+        val cleaned = raw?.trim()
+            ?.replace(Regex("""[\\/:*?"<>|\r\n]"""), "_")
+            ?.takeIf { it.isNotBlank() && it != "." && it != ".." }
+            ?: "antigravity_${System.currentTimeMillis()}.bin"
+        return cleaned.take(120)
+    }
+
+    private fun saveBase64DataUrlAsync(dataUrl: String, filename: String, mimeType: String) {
+        Thread {
+            try {
+                val commaIndex = dataUrl.indexOf(',')
+                val base64Part = if (commaIndex >= 0) dataUrl.substring(commaIndex + 1) else dataUrl
+                if (base64Part.length > MAX_BLOB_DOWNLOAD_BYTES * 4 / 3) {
+                    runOnUiThread {
+                        Toast.makeText(this, "文件过大（超过 50MB），无法直接保存", Toast.LENGTH_SHORT).show()
+                    }
+                    return@Thread
+                }
+                val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+                val safeName = sanitizeFileName(filename)
+                val safeMime = mimeType.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                        put(MediaStore.Downloads.MIME_TYPE, safeMime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("MediaStore insert failed")
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(bytes)
+                    } ?: throw IllegalStateException("Unable to open output stream")
+                } else {
+                    @Suppress("DEPRECATION")
+                    val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                    val outFile = File(downloadsDir, safeName)
+                    FileOutputStream(outFile).use { it.write(bytes) }
+                }
+
+                runOnUiThread {
+                    Toast.makeText(this, "已保存到下载目录: $safeName", Toast.LENGTH_LONG).show()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "保存文件失败", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    inner class AntigravityJsBridge {
+
+        @JavascriptInterface
+        fun getNotificationPermission(): String {
+            return if (NotificationHelper.hasNotificationPermission(this@MainActivity)) "granted" else "default"
+        }
+
+        @JavascriptInterface
+        fun requestNotificationPermission() {
+            runOnUiThread {
+                if (!NotificationHelper.hasNotificationPermission(this@MainActivity) &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun isSmartFallbackEnabled(): Boolean {
+            return isSmartNotifyEnabled()
+        }
+
+        @JavascriptInterface
+        fun notify(title: String?, body: String?, tag: String?, source: String?) {
+            if (!isTrustedAntigravityUrl(currentWebUrl)) return
+            val src = source ?: "web_api"
+            // Fallback heuristics should only trigger while the app is in background
+            if ((src == "dom_fallback" || src == "title_change") && (!isAppInBackground || !isSmartNotifyEnabled())) {
+                return
+            }
+            NotificationHelper.showAlertNotification(
+                context = this@MainActivity,
+                rawTitle = title,
+                rawBody = body,
+                tag = tag
+            )
+        }
+
+        @JavascriptInterface
+        fun saveBase64File(dataUrl: String?, filename: String?, mimeType: String?) {
+            if (!isTrustedAntigravityUrl(currentWebUrl)) return
+            if (dataUrl.isNullOrBlank()) return
+            saveBase64DataUrlAsync(
+                dataUrl = dataUrl,
+                filename = filename ?: "antigravity_download",
+                mimeType = mimeType ?: "application/octet-stream"
+            )
         }
     }
 
@@ -831,9 +1400,26 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    override fun onStart() {
+        super.onStart()
+        isAppInBackground = false
+        syncBackgroundFlagToWebView(false)
+        if (isKeepAliveEnabled() && NotificationHelper.hasNotificationPermission(this)) {
+            KeepAliveService.start(this)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isAppInBackground = false
+        webView.resumeTimers()
+        syncBackgroundFlagToWebView(false)
+    }
+
     override fun onPause() {
         super.onPause()
         webView.url?.let { currentUrl ->
+            currentWebUrl = currentUrl
             if (currentUrl.startsWith("https://antigravity.google.com") &&
                 !currentUrl.contains("/signin/") &&
                 !currentUrl.contains("/oauth") &&
@@ -852,6 +1438,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        isAppInBackground = true
+        syncBackgroundFlagToWebView(true)
         CookieManager.getInstance().flush()
     }
 
@@ -862,6 +1450,14 @@ class MainActivity : ComponentActivity() {
             fileUploadCallback?.onReceiveValue(null)
         } catch (_: Exception) {}
         fileUploadCallback = null
+        try {
+            pendingWebPermissionRequest?.deny()
+        } catch (_: Exception) {}
+        pendingWebPermissionRequest = null
+        pendingWebResources = emptyList()
+        if (isFinishing) {
+            KeepAliveService.stop(this)
+        }
         CookieManager.getInstance().flush()
         super.onDestroy()
     }
