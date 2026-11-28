@@ -209,20 +209,43 @@ object WebBridgeScript {
                 try {
                     var ignoreRe = /^(working|thinking|worked for|thought for|just now|\d+[smhd] ago|copy|good|bad|retry|edit|send|files|photos|camera|folder|mentions|actions|add context|ask anything)/i;
                     var blocks = document.querySelectorAll('p, li, pre, h2, h3, article');
-                    var pieces = [];
-                    for (var i = blocks.length - 1; i >= 0 && pieces.length < 2; i--) {
+                    var bestEl = null;
+                    var bestTxt = '';
+                    var bestBottom = -Infinity;
+
+                    for (var i = 0; i < blocks.length; i++) {
                         var el = blocks[i];
                         if (el.closest && el.closest('nav, aside, header, footer, textarea, [contenteditable="true"], [role="dialog"]')) continue;
                         if (!isElVisible(el)) continue;
                         var txt = (el.innerText || '').trim().replace(/\s+/g, ' ');
                         if (txt.length < 4 || ignoreRe.test(txt)) continue;
-                        pieces.unshift(txt);
+                        var rect = el.getBoundingClientRect();
+                        if (rect.bottom >= bestBottom - 1) {
+                            bestBottom = rect.bottom;
+                            bestEl = el;
+                            bestTxt = txt;
+                        }
                     }
-                    var joined = pieces.join(' ').trim();
-                    if (joined.length > 96) {
-                        joined = joined.slice(0, 96) + '…';
+
+                    if (!bestEl || !bestTxt) return '';
+
+                    // If the last block is very short (e.g. a closing line), optionally prepend its immediate sibling inside the same message container
+                    var result = bestTxt;
+                    if (result.length < 30 && bestEl.previousElementSibling) {
+                        var prev = bestEl.previousElementSibling;
+                        var prevTag = (prev.tagName || '').toUpperCase();
+                        if ((prevTag === 'P' || prevTag === 'LI' || prevTag === 'H2' || prevTag === 'H3') && isElVisible(prev)) {
+                            var prevTxt = (prev.innerText || '').trim().replace(/\s+/g, ' ');
+                            if (prevTxt.length >= 4 && !ignoreRe.test(prevTxt)) {
+                                result = prevTxt + ' ' + result;
+                            }
+                        }
                     }
-                    return joined;
+
+                    if (result.length > 120) {
+                        result = result.slice(0, 120) + '…';
+                    }
+                    return result;
                 } catch (e) {
                     return '';
                 }
