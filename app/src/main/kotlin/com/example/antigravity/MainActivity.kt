@@ -50,6 +50,8 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -1054,6 +1056,16 @@ class MainActivity : ComponentActivity() {
         cookieManager.setAcceptThirdPartyCookies(webView, true)
 
         webView.addJavascriptInterface(AntigravityJsBridge(), "AntigravityNative")
+
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    WebBridgeScript.DOCUMENT_START_PROJECT_SETTINGS_JS,
+                    setOf("https://antigravity.google.com")
+                )
+            }
+        } catch (_: Exception) {}
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             handleWebDownload(url, userAgent, contentDisposition, mimeType)

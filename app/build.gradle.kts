@@ -11,8 +11,8 @@ android {
     applicationId = "com.google.antigravity.mobile"
     minSdk = 24
     targetSdk = 34
-    versionCode = 10
-    versionName = "1.2.8"
+    versionCode = 11
+    versionName = "1.2.9"
   }
 
   buildTypes {
@@ -85,4 +85,7 @@ dependencies {
 
   // Chrome Custom Tabs (for Google Account Chooser & Seamless Auth)
   implementation("androidx.browser:browser:1.8.0")
+
+  // AndroidX WebKit (for document_start JavaScript injection)
+  implementation("androidx.webkit:webkit:1.12.1")
 }
