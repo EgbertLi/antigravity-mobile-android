@@ -106,6 +106,7 @@ object WebBridgeScript {
             var idleSince = 0;
             var lastTextLen = 0;
             var lastTextChangedAt = 0;
+            var lastNotifiedReply = '';
             var bgSnapshot = null;
 
             function isEffectivelyBackground() {
@@ -120,7 +121,7 @@ object WebBridgeScript {
                     return;
                 }
                 var now = Date.now();
-                if (key === lastFallbackKey && (now - lastFallbackAt) < 25000) return;
+                if (key === lastFallbackKey && (now - lastFallbackAt) < 60000) return;
                 if ((now - lastFallbackAt) < FALLBACK_COOLDOWN_MS) return;
                 lastFallbackAt = now;
                 lastFallbackKey = key;
@@ -201,7 +202,7 @@ object WebBridgeScript {
 
             function extractLatestReplyPreview() {
                 try {
-                    var ignoreRe = /^(working|thinking|worked for|thought for|just now|\d+[smhd] ago|copy|good|bad|retry|edit|send|files|folder|mentions|actions)/i;
+                    var ignoreRe = /^(working|thinking|worked for|thought for|just now|\d+[smhd] ago|copy|good|bad|retry|edit|send|files|photos|camera|folder|mentions|actions|add context|ask anything)/i;
                     var blocks = document.querySelectorAll('p, li, pre, h2, h3, article');
                     var pieces = [];
                     for (var i = blocks.length - 1; i >= 0 && pieces.length < 2; i--) {
@@ -226,16 +227,21 @@ object WebBridgeScript {
                 try {
                     var textLen = (document.body && document.body.innerText) ? document.body.innerText.length : 0;
                     var workingNow = isAgentWorking();
+                    var latestPreview = extractLatestReplyPreview();
                     if (workingNow) {
                         wasWorking = true;
                         idleSince = 0;
+                    }
+                    if (latestPreview) {
+                        lastNotifiedReply = latestPreview;
                     }
                     lastTextLen = textLen;
                     lastTextChangedAt = Date.now();
                     bgSnapshot = {
                         capturedAt: Date.now(),
                         textLen: textLen,
-                        completedMarkers: countCompletedMarkers()
+                        completedMarkers: countCompletedMarkers(),
+                        lastReply: latestPreview
                     };
                 } catch (e) {}
             };
@@ -279,52 +285,73 @@ object WebBridgeScript {
                         lastTextChangedAt = now;
                     }
 
+                    // In foreground, continuously track the latest visible reply so leaving the app never re-notifies on already-read text
+                    if (!isEffectivelyBackground()) {
+                        if (workingNow) {
+                            wasWorking = true;
+                            idleSince = 0;
+                        } else {
+                            wasWorking = false;
+                            idleSince = 0;
+                            var fgPreview = extractLatestReplyPreview();
+                            if (fgPreview) lastNotifiedReply = fgPreview;
+                        }
+                        return;
+                    }
+
                     if (workingNow) {
                         wasWorking = true;
                         idleSince = 0;
-                    } else if (wasWorking) {
+                        return;
+                    }
+
+                    // Case 1: Agent genuinely transitioned from Working -> Idle for >= 2.0s while in background
+                    if (wasWorking) {
                         if (idleSince === 0) {
                             idleSince = now;
-                        } else if ((now - idleSince) >= 1800) {
-                            // Agent transitioned from Working -> Idle cleanly for >= 1.8s
+                            return;
+                        }
+                        if ((now - idleSince) >= 2000) {
                             wasWorking = false;
                             idleSince = 0;
-                            if (isEffectivelyBackground()) {
-                                var preview = extractLatestReplyPreview();
-                                bgSnapshot = {
-                                    capturedAt: now,
-                                    textLen: currentTextLen,
-                                    completedMarkers: countCompletedMarkers()
-                                };
+                            var preview = extractLatestReplyPreview();
+                            var baselineReply = (bgSnapshot && bgSnapshot.lastReply) || '';
+                            bgSnapshot = {
+                                capturedAt: now,
+                                textLen: currentTextLen,
+                                completedMarkers: countCompletedMarkers(),
+                                lastReply: preview || baselineReply
+                            };
+                            if (preview && preview !== lastNotifiedReply && preview !== baselineReply) {
+                                lastNotifiedReply = preview;
                                 maybeSendAlert(
                                     'Antigravity 任务已完成',
-                                    preview || '任务已处理完成，点击查看结果',
-                                    'done:' + currentTextLen + ':' + preview.slice(0, 24),
+                                    preview,
+                                    'done:' + preview.slice(0, 48),
                                     'ag_turn_done',
                                     'turn_complete'
                                 );
-                                return;
                             }
+                            return;
                         }
                     }
 
-                    if (!isEffectivelyBackground()) return;
                     if (!bridge.isSmartFallbackEnabled()) return;
 
-                    // Check for approval dialogs / urgent alerts first
+                    // Case 2: Approval dialogs / urgent alerts while in background
                     var dialogs = document.querySelectorAll('[role="alertdialog"], [role="alert"]');
                     for (var i = 0; i < dialogs.length; i++) {
                         var d = dialogs[i];
                         if (!isElVisible(d)) continue;
                         var text = (d.innerText || '').trim().replace(/\s+/g, ' ');
-                        if (text.length >= 6 && /(approve|allow|permission|confirm|proceed|error|failed|审批|确认|权限|等待|完成)/i.test(text)) {
+                        if (text.length >= 6 && /(approve|allow|permission|confirm|proceed|error|failed|审批|确认|权限|等待)/i.test(text)) {
                             var snippet = text.length > 100 ? text.slice(0, 100) + '…' : text;
                             maybeSendAlert('Antigravity 需要你的注意', snippet, 'dlg:' + snippet.slice(0, 40), 'ag_approval', 'dom_fallback');
                             return;
                         }
                     }
 
-                    // Check visible approval action buttons
+                    // Case 3: Visible approval action buttons while in background
                     var buttons = document.querySelectorAll('button, [role="button"]');
                     for (var j = 0; j < buttons.length; j++) {
                         var b = buttons[j];
@@ -334,7 +361,7 @@ object WebBridgeScript {
                             maybeSendAlert(
                                 'Antigravity 等待你确认',
                                 '检测到待审批操作（' + label + '），点击返回处理',
-                                'btn:' + label + ':' + currentTextLen,
+                                'btn:' + label,
                                 'ag_approval',
                                 'dom_fallback'
                             );
@@ -342,23 +369,29 @@ object WebBridgeScript {
                         }
                     }
 
-                    // Fallback: if user switched away right after sending before 'Working' appeared,
-                    // detect new completed reply once text stops growing for >= 2s
-                    if (!workingNow && bgSnapshot && (now - bgSnapshot.capturedAt) >= 3000) {
+                    // Case 4: Strict new-reply fallback (only if a brand-new reply text AND new completed marker appeared)
+                    if (bgSnapshot && (now - bgSnapshot.capturedAt) >= 3500) {
                         var markersNow = countCompletedMarkers();
-                        var grewEnough = (currentTextLen - bgSnapshot.textLen) >= 35 || markersNow > bgSnapshot.completedMarkers;
-                        var stabilized = (now - lastTextChangedAt) >= 2000;
-                        if (grewEnough && stabilized) {
-                            var replyPreview = extractLatestReplyPreview();
+                        var replyPreview = extractLatestReplyPreview();
+                        var hasNewMarker = markersNow > bgSnapshot.completedMarkers;
+                        var hasDifferentReply = Boolean(
+                            replyPreview &&
+                            replyPreview !== bgSnapshot.lastReply &&
+                            replyPreview !== lastNotifiedReply
+                        );
+                        var stabilized = (now - lastTextChangedAt) >= 2500;
+                        if (hasNewMarker && hasDifferentReply && stabilized) {
+                            lastNotifiedReply = replyPreview;
                             bgSnapshot = {
                                 capturedAt: now,
                                 textLen: currentTextLen,
-                                completedMarkers: markersNow
+                                completedMarkers: markersNow,
+                                lastReply: replyPreview
                             };
                             maybeSendAlert(
-                                'Antigravity 收到新回复',
-                                replyPreview || '对话已有新回复，点击查看',
-                                'reply:' + currentTextLen + ':' + replyPreview.slice(0, 24),
+                                'Antigravity 任务已完成',
+                                replyPreview,
+                                'reply:' + replyPreview.slice(0, 48),
                                 'ag_turn_done',
                                 'turn_complete'
                             );
@@ -628,70 +661,130 @@ object WebBridgeScript {
                 } catch (e) {}
             };
 
-            // 7. Inject Photos & Camera rows directly into the "Add Context" bottom sheet
-            function makeMonochromeIcon(svgInner) {
-                var ns = 'http://www.w3.org/2000/svg';
-                var svg = document.createElementNS(ns, 'svg');
-                svg.setAttribute('viewBox', '0 0 24 24');
-                svg.setAttribute('width', '18');
-                svg.setAttribute('height', '18');
-                svg.setAttribute('fill', 'none');
-                svg.setAttribute('stroke', 'currentColor');
-                svg.setAttribute('stroke-width', '1.8');
-                svg.setAttribute('stroke-linecap', 'round');
-                svg.setAttribute('stroke-linejoin', 'round');
+            // 7. Inject Photos & Camera rows directly into the "Add Context" bottom sheet (100% Trusted-Types safe, zero innerHTML)
+            function createSvgNode(tag, attrs) {
+                var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+                for (var k in attrs) {
+                    if (Object.prototype.hasOwnProperty.call(attrs, k)) {
+                        el.setAttribute(k, attrs[k]);
+                    }
+                }
+                return el;
+            }
+
+            function makeMonochromeIcon(kind) {
+                var svg = createSvgNode('svg', {
+                    viewBox: '0 0 24 24',
+                    width: '18',
+                    height: '18',
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    'stroke-width': '1.8',
+                    'stroke-linecap': 'round',
+                    'stroke-linejoin': 'round'
+                });
                 svg.style.flexShrink = '0';
-                svg.innerHTML = svgInner;
+                svg.style.display = 'inline-block';
+
+                if (kind === 'photos') {
+                    svg.appendChild(createSvgNode('rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }));
+                    svg.appendChild(createSvgNode('circle', { cx: '8.5', cy: '9.5', r: '1.5' }));
+                    svg.appendChild(createSvgNode('path', { d: 'M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L7 18' }));
+                } else {
+                    svg.appendChild(createSvgNode('path', { d: 'M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8z' }));
+                    svg.appendChild(createSvgNode('circle', { cx: '12', cy: '13', r: '3.5' }));
+                }
                 return svg;
             }
 
-            function buildInjectedMenuRow(templateRow, idKey, labelText, svgInner, uploadMode, filesBtn) {
-                var row = document.createElement(templateRow.tagName === 'BUTTON' ? 'button' : 'div');
-                if (row.tagName === 'BUTTON') {
-                    row.type = 'button';
-                } else {
-                    row.setAttribute('role', templateRow.getAttribute('role') || 'button');
-                    row.tabIndex = 0;
+            function queryAllDeep(root, selector, out) {
+                out = out || [];
+                if (!root) return out;
+                try {
+                    var list = root.querySelectorAll(selector);
+                    for (var i = 0; i < list.length; i++) {
+                        out.push(list[i]);
+                    }
+                    var all = root.querySelectorAll('*');
+                    for (var j = 0; j < all.length; j++) {
+                        if (all[j].shadowRoot) {
+                            queryAllDeep(all[j].shadowRoot, selector, out);
+                        }
+                    }
+                } catch (e) {}
+                return out;
+            }
+
+            function findDirectFilesLeaf(root) {
+                var all = queryAllDeep(root, '*');
+                for (var i = all.length - 1; i >= 0; i--) {
+                    var el = all[i];
+                    if (el.getAttribute && el.getAttribute('data-ag-injected')) continue;
+                    if (el.childElementCount > 0) continue;
+                    var t = (el.textContent || '').trim();
+                    if (!/^(files|文件)$/i.test(t)) continue;
+                    var rect = el.getBoundingClientRect();
+                    if (rect.width <= 0 || rect.height <= 0) continue;
+
+                    // Walk up to find the row whose parent also contains Folder & Mentions (or Add Context)
+                    var row = el;
+                    for (var depth = 0; depth < 6 && row && row.parentElement; depth++) {
+                        var parent = row.parentElement;
+                        var parentText = (parent.textContent || '');
+                        if (/folder/i.test(parentText) && (/mentions/i.test(parentText) || /actions/i.test(parentText))) {
+                            // Verify row itself only represents Files (not the whole sheet)
+                            var rowText = (row.textContent || '');
+                            if (!/folder/i.test(rowText)) {
+                                return { row: row, listContainer: parent };
+                            }
+                        }
+                        row = parent;
+                    }
                 }
+                return null;
+            }
+
+            function cloneNativeMenuRow(filesRow, idKey, labelText, iconKind, uploadMode) {
+                var row = filesRow.cloneNode(true);
                 row.setAttribute('data-ag-injected', idKey);
-                row.className = templateRow.className;
+                row.removeAttribute('data-ag-files-hooked');
+                if (row.id) row.removeAttribute('id');
 
-                // Mirror exact visual rhythm from the native Files row
-                var cs = window.getComputedStyle(templateRow);
-                row.style.display = cs.display === 'none' ? 'flex' : cs.display;
-                row.style.alignItems = 'center';
-                row.style.width = '100%';
-                row.style.boxSizing = 'border-box';
-                row.style.background = 'transparent';
-                row.style.border = 'none';
-                row.style.textAlign = 'left';
-                row.style.cursor = 'pointer';
-                if (cs.padding) row.style.padding = cs.padding;
-                if (cs.gap && cs.gap !== 'normal') {
-                    row.style.gap = cs.gap;
-                } else {
-                    row.style.gap = '12px';
+                // Replace the leaf "Files" label text cleanly
+                var replacedLabel = false;
+                var walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT, null);
+                var textNode = walker.nextNode();
+                while (textNode) {
+                    if (/^(files|文件)$/i.test((textNode.nodeValue || '').trim())) {
+                        textNode.nodeValue = labelText;
+                        replacedLabel = true;
+                        break;
+                    }
+                    textNode = walker.nextNode();
                 }
-                if (cs.minHeight) row.style.minHeight = cs.minHeight;
-                if (cs.fontSize) row.style.fontSize = cs.fontSize;
-                if (cs.fontFamily) row.style.fontFamily = cs.fontFamily;
-                if (cs.color) row.style.color = cs.color;
+                if (!replacedLabel) {
+                    row.textContent = labelText;
+                }
 
-                var iconWrap = document.createElement('span');
-                iconWrap.style.display = 'inline-flex';
-                iconWrap.style.alignItems = 'center';
-                iconWrap.style.justifyContent = 'center';
-                iconWrap.style.width = '20px';
-                iconWrap.style.height = '20px';
-                iconWrap.style.flexShrink = '0';
-                iconWrap.style.opacity = '0.82';
-                iconWrap.appendChild(makeMonochromeIcon(svgInner));
-
-                var labelSpan = document.createElement('span');
-                labelSpan.textContent = labelText;
-
-                row.appendChild(iconWrap);
-                row.appendChild(labelSpan);
+                // Replace the native icon (<svg> or material icon span) with our Trusted-Types-safe SVG
+                var newIcon = makeMonochromeIcon(iconKind);
+                var oldSvg = row.querySelector('svg');
+                if (oldSvg && oldSvg.parentNode) {
+                    var svgRect = oldSvg.getBoundingClientRect ? oldSvg.getBoundingClientRect() : null;
+                    if (svgRect && svgRect.width >= 14 && svgRect.width <= 26) {
+                        newIcon.setAttribute('width', String(Math.round(svgRect.width)));
+                        newIcon.setAttribute('height', String(Math.round(svgRect.height)));
+                    }
+                    oldSvg.parentNode.replaceChild(newIcon, oldSvg);
+                } else {
+                    var oldIcon = row.querySelector('mat-icon, i, [class*="icon"], [class*="material-symbols"]');
+                    if (oldIcon && oldIcon.parentNode) {
+                        oldIcon.parentNode.replaceChild(newIcon, oldIcon);
+                    } else if (row.firstChild) {
+                        newIcon.style.marginRight = '10px';
+                        row.insertBefore(newIcon, row.firstChild);
+                    }
+                }
 
                 row.addEventListener('click', function(ev) {
                     ev.preventDefault();
@@ -699,7 +792,7 @@ object WebBridgeScript {
                     try {
                         bridge.setNextUploadMode(uploadMode);
                     } catch (e) {}
-                    // Cleanly remove injected siblings before React unmounts the menu sheet
+                    // Remove injected siblings cleanly before React unmounts the menu
                     try {
                         var parent = row.parentElement;
                         if (parent) {
@@ -710,7 +803,8 @@ object WebBridgeScript {
                         }
                     } catch (e) {}
                     try {
-                        filesBtn.click();
+                        var clickTarget = filesRow.querySelector('button, [role="button"]') || filesRow;
+                        clickTarget.click();
                     } catch (e) {}
                 });
 
@@ -719,58 +813,39 @@ object WebBridgeScript {
 
             function injectAddContextOptions() {
                 try {
-                    // Locate clickable "Files" item inside the "Add Context" sheet
-                    var items = document.querySelectorAll('button, [role="menuitem"], [role="button"], li');
-                    for (var i = 0; i < items.length; i++) {
-                        var el = items[i];
-                        if (el.getAttribute('data-ag-injected')) continue;
-                        var text = (el.innerText || '').trim();
-                        if (!/^(files|文件)$/i.test(text)) continue;
-                        if (!isElVisible(el)) continue;
+                    var found = findDirectFilesLeaf(document);
+                    if (!found || !found.row || !found.listContainer) return;
 
-                        // Confirm this row belongs to the Add Context sheet (check ancestor contains "Add Context" or "Folder"/"Mentions")
-                        var container = el.parentElement;
-                        var ancestor = container;
-                        var isAddContext = false;
-                        for (var depth = 0; depth < 4 && ancestor; depth++) {
-                            var aText = (ancestor.innerText || '');
-                            if (/add context/i.test(aText) || (/folder/i.test(aText) && /mentions/i.test(aText))) {
-                                isAddContext = true;
-                                break;
-                            }
-                            ancestor = ancestor.parentElement;
-                        }
-                        if (!isAddContext || !container) continue;
+                    var filesRow = found.row;
+                    var listContainer = found.listContainer;
+                    if (listContainer.querySelector('[data-ag-injected="photos"]')) return;
 
-                        // Skip if already injected in this sheet instance
-                        if (container.querySelector('[data-ag-injected="photos"]')) continue;
-
-                        // Ensure clicking the original Files button explicitly uses file manager mode
-                        if (!el.getAttribute('data-ag-files-hooked')) {
-                            el.setAttribute('data-ag-files-hooked', '1');
-                            el.addEventListener('click', function() {
-                                try {
-                                    // Only reset to 'files' if this was a direct user click (not triggered by our Photos/Camera row)
-                                    // isTrusted is true for real finger taps and false for programmatic filesBtn.click()
-                                } catch (e) {}
-                            }, true);
-                            el.addEventListener('pointerdown', function() {
-                                try { bridge.setNextUploadMode('files'); } catch (e) {}
-                            }, true);
-                        }
-
-                        var photoSvg = '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L7 18"/>';
-                        var cameraSvg = '<path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8z"/><circle cx="12" cy="13" r="3.5"/>';
-
-                        var photosRow = buildInjectedMenuRow(el, 'photos', 'Photos', photoSvg, 'photos', el);
-                        var cameraRow = buildInjectedMenuRow(el, 'camera', 'Camera', cameraSvg, 'camera', el);
-
-                        // Insert right after Files: Files -> Photos -> Camera -> Folder -> Mentions -> Actions
-                        el.insertAdjacentElement('afterend', cameraRow);
-                        el.insertAdjacentElement('afterend', photosRow);
+                    // Ensure direct finger tap on original Files row always opens file manager
+                    if (!filesRow.getAttribute('data-ag-files-hooked')) {
+                        filesRow.setAttribute('data-ag-files-hooked', '1');
+                        filesRow.addEventListener('pointerdown', function() {
+                            try { bridge.setNextUploadMode('files'); } catch (e) {}
+                        }, true);
                     }
+
+                    var photosRow = cloneNativeMenuRow(filesRow, 'photos', 'Photos', 'photos', 'photos');
+                    var cameraRow = cloneNativeMenuRow(filesRow, 'camera', 'Camera', 'camera', 'camera');
+
+                    filesRow.insertAdjacentElement('afterend', cameraRow);
+                    filesRow.insertAdjacentElement('afterend', photosRow);
                 } catch (e) {}
             }
+
+            function scheduleMenuInject() {
+                setTimeout(injectAddContextOptions, 50);
+                setTimeout(injectAddContextOptions, 220);
+            }
+
+            try {
+                document.addEventListener('click', function() {
+                    scheduleMenuInject();
+                }, true);
+            } catch (e) {}
 
             try {
                 if (typeof MutationObserver !== 'undefined' && document.documentElement) {
