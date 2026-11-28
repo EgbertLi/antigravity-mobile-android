@@ -222,4 +222,49 @@ object NotificationHelper {
             false
         }
     }
+
+    fun showDownloadCompleteNotification(
+        context: Context,
+        filename: String,
+        fileUri: android.net.Uri?,
+        mimeType: String
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+
+        val openIntent = if (fileUri != null) {
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(fileUri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            300 + (filename.hashCode() and 0xFF),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("下载完成：$filename")
+            .setContentText("已保存到手机 Download（下载）目录，点击直接打开")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(
+                3000 + (filename.hashCode() and 0x0FFF),
+                notification
+            )
+        } catch (_: SecurityException) {}
+    }
 }

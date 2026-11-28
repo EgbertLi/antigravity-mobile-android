@@ -242,6 +242,12 @@ class MainActivity : ComponentActivity() {
 
         NotificationHelper.ensureChannels(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
         val isDark = isDarkMode()
         val adaptiveBgColor = if (isDark) Color.parseColor("#0F172A") else Color.parseColor("#FFFFFF")
@@ -1462,6 +1468,17 @@ class MainActivity : ComponentActivity() {
         return cleaned.take(120)
     }
 
+    private fun inferMimeType(filename: String, fallbackMime: String?): String {
+        val ext = filename.substringAfterLast('.', "").lowercase()
+        if (ext == "apk") return "application/vnd.android.package-archive"
+        if (ext.isNotEmpty()) {
+            val fromMap = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            if (!fromMap.isNullOrBlank()) return fromMap
+        }
+        return fallbackMime?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: "application/octet-stream"
+    }
+
     private fun saveBase64DataUrlAsync(dataUrl: String, filename: String, mimeType: String) {
         Thread {
             try {
@@ -1475,8 +1492,9 @@ class MainActivity : ComponentActivity() {
                 }
                 val bytes = Base64.decode(base64Part, Base64.DEFAULT)
                 val safeName = sanitizeFileName(filename)
-                val safeMime = mimeType.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+                val safeMime = inferMimeType(safeName, mimeType)
 
+                var savedUri: Uri? = null
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
                         put(MediaStore.Downloads.DISPLAY_NAME, safeName)
@@ -1488,6 +1506,7 @@ class MainActivity : ComponentActivity() {
                     contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(bytes)
                     } ?: throw IllegalStateException("Unable to open output stream")
+                    savedUri = uri
                 } else {
                     @Suppress("DEPRECATION")
                     val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
@@ -1497,7 +1516,13 @@ class MainActivity : ComponentActivity() {
                 }
 
                 runOnUiThread {
-                    Toast.makeText(this, "已保存到下载目录: $safeName", Toast.LENGTH_LONG).show()
+                    NotificationHelper.showDownloadCompleteNotification(
+                        context = this,
+                        filename = safeName,
+                        fileUri = savedUri,
+                        mimeType = safeMime
+                    )
+                    Toast.makeText(this, "已保存到手机 Download 目录: $safeName", Toast.LENGTH_LONG).show()
                 }
             } catch (_: Exception) {
                 runOnUiThread {

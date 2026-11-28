@@ -383,9 +383,82 @@ object WebBridgeScript {
                 }
             } catch (e) {}
 
-            // 4. Helper for blob: URL downloads triggered by WebView DownloadListener
-            window.__agDownloadBlob = function(blobUrl, filename, mimeType) {
+            // 4. Capture real filenames from <a download="..."> & handle blob: URL downloads
+            var blobFilenameMap = {};
+            var lastDownloadName = '';
+            var lastDownloadAt = 0;
+
+            function extractNameFromAnchor(a) {
+                if (!a) return '';
+                var dl = (a.getAttribute && a.getAttribute('download')) ? a.getAttribute('download').trim() : '';
+                if (dl) return dl;
+                var txt = (a.innerText || a.textContent || '').trim();
+                var m = txt.match(/([A-Za-z0-9._-]+\.(apk|pdf|zip|tar|gz|png|jpg|jpeg|webp|gif|mp4|mp3|wav|txt|md|json|csv|html|js|ts|kt|py|java|xml|doc|docx|xls|xlsx|ppt|pptx))/i);
+                return m ? m[1] : '';
+            }
+
+            function rememberAnchorDownload(a) {
                 try {
+                    if (!a) return;
+                    var href = (a.getAttribute && a.getAttribute('href')) || a.href || '';
+                    var name = extractNameFromAnchor(a);
+                    if (name) {
+                        lastDownloadName = name;
+                        lastDownloadAt = Date.now();
+                        if (href) {
+                            blobFilenameMap[href] = name;
+                        }
+                    }
+                } catch (e) {}
+            }
+
+            try {
+                document.addEventListener('click', function(ev) {
+                    var target = ev.target;
+                    var a = target && target.closest ? target.closest('a[href]') : null;
+                    if (a) rememberAnchorDownload(a);
+                }, true);
+            } catch (e) {}
+
+            try {
+                if (typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype && HTMLAnchorElement.prototype.click) {
+                    var origAnchorClick = HTMLAnchorElement.prototype.click;
+                    HTMLAnchorElement.prototype.click = function() {
+                        rememberAnchorDownload(this);
+                        return origAnchorClick.apply(this, arguments);
+                    };
+                }
+            } catch (e) {}
+
+            window.__agDownloadBlob = function(blobUrl, fallbackFilename, mimeType) {
+                try {
+                    var resolvedName = blobFilenameMap[blobUrl] || '';
+                    if (!resolvedName) {
+                        var anchors = document.querySelectorAll('a[href]');
+                        for (var i = anchors.length - 1; i >= 0; i--) {
+                            var a = anchors[i];
+                            if (a.href === blobUrl || a.getAttribute('href') === blobUrl) {
+                                resolvedName = extractNameFromAnchor(a);
+                                if (resolvedName) break;
+                            }
+                        }
+                    }
+                    if (!resolvedName && lastDownloadName && (Date.now() - lastDownloadAt) < 10000) {
+                        resolvedName = lastDownloadName;
+                    }
+                    if (!resolvedName) {
+                        // Also check page text for 'Download <filename>' links as last resort
+                        var bodyLinks = document.querySelectorAll('a');
+                        for (var j = bodyLinks.length - 1; j >= 0; j--) {
+                            var cand = extractNameFromAnchor(bodyLinks[j]);
+                            if (cand) {
+                                resolvedName = cand;
+                                break;
+                            }
+                        }
+                    }
+                    var finalName = resolvedName || fallbackFilename || 'download';
+
                     fetch(blobUrl)
                         .then(function(res) { return res.blob(); })
                         .then(function(blob) {
@@ -394,7 +467,7 @@ object WebBridgeScript {
                                 try {
                                     bridge.saveBase64File(
                                         String(reader.result || ''),
-                                        String(filename || 'download'),
+                                        String(finalName),
                                         String(mimeType || blob.type || 'application/octet-stream')
                                     );
                                 } catch (e) {}
