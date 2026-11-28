@@ -42,8 +42,14 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -76,12 +82,16 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var currentWebUrl: String = DEFAULT_TEMPLATE_URL
 
+    private var lastRootBackPressedAt = 0L
+    private var lastImeBottomInset = 0
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val splashTimeoutRunnable = Runnable {
         dismissSplashOverlay()
     }
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingCameraImageUri: Uri? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var pendingWebResources: List<String> = emptyList()
 
@@ -134,13 +144,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val photoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(20)
+    ) { uris ->
+        deliverFileUploadResult(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+    }
+
+    private val cameraCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraImageUri
+        pendingCameraImageUri = null
+        deliverFileUploadResult(if (success && uri != null) arrayOf(uri) else null)
+    }
+
+    private val cameraPermissionForCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            deliverFileUploadResult(null)
+            Toast.makeText(this, "未授予相机权限，无法拍照上传", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val callback = fileUploadCallback
-        fileUploadCallback = null
-        if (callback == null) return@registerForActivityResult
-
         var uris: Array<Uri>? = null
         try {
             if (result.resultCode == Activity.RESULT_OK) {
@@ -163,7 +194,13 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
             uris = null
         }
+        deliverFileUploadResult(uris)
+    }
 
+    private fun deliverFileUploadResult(uris: Array<Uri>?) {
+        val callback = fileUploadCallback
+        fileUploadCallback = null
+        if (callback == null) return
         try {
             callback.onReceiveValue(uris)
         } catch (_: Exception) {
@@ -181,18 +218,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         NotificationHelper.ensureChannels(this)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         val isDark = isDarkMode()
         val adaptiveBgColor = if (isDark) Color.parseColor("#0F172A") else Color.parseColor("#FFFFFF")
-
-        // Adaptive status & navigation bar colors matching system light/dark mode
-        @Suppress("DEPRECATION")
-        run {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
-            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-            window.statusBarColor = adaptiveBgColor
-            window.navigationBarColor = adaptiveBgColor
-        }
 
         rootContainer = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -225,10 +254,33 @@ class MainActivity : ComponentActivity() {
 
         setContentView(rootContainer)
 
-        // Immersive fullscreen + adaptive system bar icons activation
+        // Respect status bar, display cutout, navigation bar, and soft keyboard / voice IME height
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+            val sysBars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomInset = maxOf(sysBars.bottom, ime.bottom)
+            view.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)
+            if (ime.bottom > 0 && ime.bottom != lastImeBottomInset) {
+                webView.evaluateJavascript("window.__agOnImeShown && window.__agOnImeShown();", null)
+            }
+            lastImeBottomInset = ime.bottom
+            windowInsets
+        }
+        ViewCompat.requestApplyInsets(rootContainer)
+
+        // Keep system status bar & navigation bar visible with proper light/dark icon contrast
         window.decorView.post {
             applyImmersiveFullScreen()
         }
+
+        // Unified Back handler for both edge-swipe gestures and 3-button navigation
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleSmartBack()
+            }
+        })
 
         setupWebView()
         initNotificationsAndKeepAlive()
@@ -500,43 +552,18 @@ class MainActivity : ComponentActivity() {
     private fun applyImmersiveFullScreen() {
         try {
             val isDark = isDarkMode()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                window.setDecorFitsSystemWindows(false)
-                window.insetsController?.let { controller ->
-                    val appearance = if (isDark) 0 else (
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                        )
-                    controller.setSystemBarsAppearance(
-                        appearance,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                    )
-                    controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                    controller.systemBarsBehavior =
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                var flags = (
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        or View.SYSTEM_UI_FLAG_FULLSCREEN
-                    )
-                if (!isDark) {
-                    @Suppress("DEPRECATION")
-                    flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        @Suppress("DEPRECATION")
-                        flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-                    }
-                }
-                @Suppress("DEPRECATION")
-                window.decorView.systemUiVisibility = flags
+            val barColor = if (isDark) Color.parseColor("#0F172A") else Color.parseColor("#FFFFFF")
+            @Suppress("DEPRECATION")
+            run {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                window.statusBarColor = barColor
+                window.navigationBarColor = barColor
             }
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.isAppearanceLightStatusBars = !isDark
+            controller.isAppearanceLightNavigationBars = !isDark
         } catch (_: Exception) {}
     }
 
@@ -1128,24 +1155,178 @@ class MainActivity : ComponentActivity() {
                 fileChooserParams: FileChooserParams?
             ): Boolean {
                 // Always release any pending callback first to prevent <input type="file"> lockup
-                try {
-                    fileUploadCallback?.onReceiveValue(null)
-                } catch (_: Exception) {}
+                deliverFileUploadResult(null)
                 fileUploadCallback = filePathCallback
 
                 return try {
-                    val contentIntent = buildFileChooserIntent(fileChooserParams)
-                    val chooserTitle = fileChooserParams?.title?.toString()?.takeIf { it.isNotBlank() } ?: "选择文件"
-                    fileChooserLauncher.launch(Intent.createChooser(contentIntent, chooserTitle))
+                    showUploadSourceDialog(fileChooserParams)
                     true
                 } catch (_: Exception) {
-                    try {
-                        fileUploadCallback?.onReceiveValue(null)
-                    } catch (_: Exception) {}
-                    fileUploadCallback = null
+                    deliverFileUploadResult(null)
                     false
                 }
             }
+        }
+    }
+
+    private fun showUploadSourceDialog(fileChooserParams: WebChromeClient.FileChooserParams?) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.setCancelable(true)
+
+        val isDark = isDarkMode()
+        val density = resources.displayMetrics.density
+        val cardBgColor = if (isDark) Color.parseColor("#1E293B") else Color.parseColor("#FFFFFF")
+        val cardBorderColor = if (isDark) Color.parseColor("#334155") else Color.parseColor("#E2E8F0")
+        val itemBgColor = if (isDark) Color.parseColor("#0F172A") else Color.parseColor("#F8FAFC")
+        val titleColor = if (isDark) Color.parseColor("#F8FAFC") else Color.parseColor("#0F172A")
+        val subColor = if (isDark) Color.parseColor("#94A3B8") else Color.parseColor("#64748B")
+
+        var optionChosen = false
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(16))
+            background = GradientDrawable().apply {
+                setColor(cardBgColor)
+                cornerRadius = 18 * density
+                setStroke((1 * density).toInt().coerceAtLeast(1), cardBorderColor)
+            }
+        }
+
+        val titleView = TextView(this).apply {
+            text = "选择上传方式"
+            textSize = 17f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(titleColor)
+            setPadding(dp(4), 0, dp(4), dp(14))
+        }
+        card.addView(titleView)
+
+        fun addOption(iconAndTitle: String, desc: String, onClick: () -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = GradientDrawable().apply {
+                    setColor(itemBgColor)
+                    cornerRadius = 12 * density
+                    setStroke((1 * density).toInt().coerceAtLeast(1), cardBorderColor)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(10)
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    optionChosen = true
+                    dialog.dismiss()
+                    onClick()
+                }
+            }
+            val mainText = TextView(this).apply {
+                text = iconAndTitle
+                textSize = 15f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(titleColor)
+            }
+            val descText = TextView(this).apply {
+                text = desc
+                textSize = 12f
+                setTextColor(subColor)
+                setPadding(0, dp(3), 0, 0)
+            }
+            row.addView(mainText)
+            row.addView(descText)
+            card.addView(row)
+        }
+
+        addOption("🖼️  相册照片 / 视频", "直接从系统相册多选截图、照片或视频") {
+            launchPhotoPicker()
+        }
+
+        addOption("📷  拍照上传", "调用相机即时拍摄并上传") {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                launchCameraCapture()
+            } else {
+                cameraPermissionForCaptureLauncher.launch(Manifest.permission.CAMERA)
+            }
+        }
+
+        addOption("📁  本地文件", "从文件管理器选择文档、代码、压缩包等任意文件") {
+            try {
+                val contentIntent = buildFileChooserIntent(fileChooserParams)
+                val chooserTitle = fileChooserParams?.title?.toString()?.takeIf { it.isNotBlank() } ?: "选择文件"
+                fileChooserLauncher.launch(Intent.createChooser(contentIntent, chooserTitle))
+            } catch (_: Exception) {
+                deliverFileUploadResult(null)
+            }
+        }
+
+        val cancelBtn = TextView(this).apply {
+            text = "取消"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(subColor)
+            setPadding(dp(12), dp(8), dp(12), dp(4))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                dialog.cancel()
+            }
+        }
+        card.addView(cancelBtn)
+
+        dialog.setContentView(card)
+        dialog.setOnCancelListener {
+            if (!optionChosen) {
+                deliverFileUploadResult(null)
+            }
+        }
+        dialog.setOnDismissListener {
+            if (!optionChosen) {
+                deliverFileUploadResult(null)
+            }
+        }
+        dialog.show()
+        dialog.window?.let { win ->
+            win.setLayout((resources.displayMetrics.widthPixels * 0.88).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+    }
+
+    private fun launchPhotoPicker() {
+        try {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+            )
+        } catch (_: Exception) {
+            // Fallback for older devices without system Photo Picker
+            try {
+                val galleryIntent = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
+                    type = "image/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                fileChooserLauncher.launch(Intent.createChooser(galleryIntent, "选择照片"))
+            } catch (_: Exception) {
+                deliverFileUploadResult(null)
+            }
+        }
+    }
+
+    private fun launchCameraCapture() {
+        try {
+            val cameraDir = File(cacheDir, "camera").apply { if (!exists()) mkdirs() }
+            val photoFile = File(cameraDir, "capture_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", photoFile)
+            pendingCameraImageUri = uri
+            cameraCaptureLauncher.launch(uri)
+        } catch (_: Exception) {
+            pendingCameraImageUri = null
+            deliverFileUploadResult(null)
+            Toast.makeText(this, "无法启动相机", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1462,6 +1643,56 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun canWebViewGoBackSafely(): Boolean {
+        if (!webView.canGoBack()) return false
+        val history = webView.copyBackForwardList()
+        val prevIndex = history.currentIndex - 1
+        if (prevIndex < 0) return false
+        val prevUrl = history.getItemAtIndex(prevIndex)?.url ?: return false
+        // Avoid bouncing back into stale Google OAuth/login pages
+        if (prevUrl.contains("accounts.google.com") ||
+            prevUrl.contains("/oauth") ||
+            prevUrl.contains("/signin/")
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private fun handleSmartBack() {
+        webView.evaluateJavascript("window.__agHandleBack ? window.__agHandleBack() : 'none'") { rawResult ->
+            val result = rawResult?.trim('"') ?: "none"
+            when (result) {
+                "closed_modal", "clicked_back", "clicked_top_left" -> {
+                    // Handled cleanly inside the web app (closed dialog or navigated back to sidebar/list)
+                    lastRootBackPressedAt = 0L
+                }
+                else -> {
+                    if (canWebViewGoBackSafely()) {
+                        lastRootBackPressedAt = 0L
+                        webView.goBack()
+                    } else if (result == "has_sidebar_btn") {
+                        lastRootBackPressedAt = 0L
+                        webView.evaluateJavascript(
+                            "window.__agOpenSidebarFallback && window.__agOpenSidebarFallback();",
+                            null
+                        )
+                    } else {
+                        // Double-back protection so an accidental edge swipe never kicks you out of the app
+                        val now = System.currentTimeMillis()
+                        if (now - lastRootBackPressedAt < 2000L) {
+                            lastRootBackPressedAt = 0L
+                            moveTaskToBack(true)
+                        } else {
+                            lastRootBackPressedAt = now
+                            Toast.makeText(this, "再返回一次退到后台", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             showSessionConfigDialog(isFirstLaunch = false)
@@ -1471,17 +1702,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            event?.startTracking()
-            if (webView.canGoBack()) {
-                webView.goBack()
-                return true
-            } else {
-                // Return to desktop while keeping process resident in memory for 0ms instant resume
-                moveTaskToBack(true)
-                return true
-            }
-        } else if (keyCode == KeyEvent.KEYCODE_MENU) {
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
             showSessionConfigDialog(isFirstLaunch = false)
             return true
         }
