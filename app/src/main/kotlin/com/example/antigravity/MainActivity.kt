@@ -1655,6 +1655,17 @@ class MainActivity : ComponentActivity() {
                     // Handled cleanly inside the web app (closed dialog or navigated back to sidebar/list)
                     lastRootBackPressedAt = 0L
                 }
+                "at_root" -> {
+                    // Already on Home / Sidebar root — never bounce back into a closed conversation via webView.goBack()
+                    val now = System.currentTimeMillis()
+                    if (now - lastRootBackPressedAt < 2000L) {
+                        lastRootBackPressedAt = 0L
+                        moveTaskToBack(true)
+                    } else {
+                        lastRootBackPressedAt = now
+                        Toast.makeText(this, "再返回一次退到后台", Toast.LENGTH_SHORT).show()
+                    }
+                }
                 else -> {
                     if (canWebViewGoBackSafely()) {
                         lastRootBackPressedAt = 0L

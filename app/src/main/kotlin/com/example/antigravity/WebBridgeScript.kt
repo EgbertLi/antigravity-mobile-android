@@ -588,7 +588,7 @@ object WebBridgeScript {
                         }
                     }
 
-                    // Check if a navigation sidebar/drawer is already visibly open on screen
+                    // Check if a navigation sidebar/drawer or Home root view is already active
                     var sidebarOpen = false;
                     var navEls = document.querySelectorAll('nav, aside, [role="navigation"]');
                     for (var n = 0; n < navEls.length; n++) {
@@ -600,13 +600,22 @@ object WebBridgeScript {
                         }
                     }
 
-                    // If sidebar is not open and we have a top-left icon button (like '←' in conversation header), click it
-                    if (!sidebarOpen && fallbackTopLeftBtn) {
+                    var path = (window.location.pathname || '').toLowerCase();
+                    var isPortalRootPath = /^(\/u\/\d+)?\/?$/.test(path);
+                    var bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
+                    var looksLikeSidebarRoot = /projects/i.test(bodyText) && (/customizations/i.test(bodyText) || /create project/i.test(bodyText) || /conversations/i.test(bodyText));
+
+                    if (sidebarOpen || looksLikeSidebarRoot || (isPortalRootPath && !fallbackTopLeftBtn)) {
+                        return 'at_root';
+                    }
+
+                    // If not at root and we have a top-left icon button (like '←' in conversation header), click it
+                    if (fallbackTopLeftBtn) {
                         fallbackTopLeftBtn.click();
                         return 'clicked_top_left';
                     }
 
-                    if (!sidebarOpen && sidebarBtn) {
+                    if (sidebarBtn) {
                         return 'has_sidebar_btn';
                     }
 
