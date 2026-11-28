@@ -8,7 +8,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -17,10 +20,12 @@ import java.util.concurrent.atomic.AtomicInteger
 object NotificationHelper {
 
     const val CHANNEL_KEEP_ALIVE = "antigravity_keepalive"
-    const val CHANNEL_ALERTS = "antigravity_alerts"
+    private const val LEGACY_CHANNEL_ALERTS = "antigravity_alerts"
+    const val CHANNEL_ALERTS = "antigravity_alerts_v2"
     const val KEEP_ALIVE_NOTIFICATION_ID = 1001
 
     private val alertIdCounter = AtomicInteger(2000)
+    private val ALERT_VIBRATION_PATTERN = longArrayOf(0L, 220L, 120L, 220L)
 
     @Volatile
     private var lastAlertSignature: String = ""
@@ -35,6 +40,13 @@ object NotificationHelper {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return
 
+        // Clean up legacy channel so users only see one high-priority alert channel in system settings
+        try {
+            if (manager.getNotificationChannel(LEGACY_CHANNEL_ALERTS) != null) {
+                manager.deleteNotificationChannel(LEGACY_CHANNEL_ALERTS)
+            }
+        } catch (_: Exception) {}
+
         val keepAliveChannel = NotificationChannel(
             CHANNEL_KEEP_ALIVE,
             "后台保活状态",
@@ -47,19 +59,56 @@ object NotificationHelper {
             setSound(null, null)
         }
 
+        val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
         val alertsChannel = NotificationChannel(
             CHANNEL_ALERTS,
-            "任务与审批提醒",
+            "任务与审批悬浮提醒",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "接收 Antigravity 任务完成、等待输入、命令审批等系统级锁屏弹窗提醒"
+            description = "接收 Antigravity 任务完成、等待输入、命令审批等顶部悬浮横幅与锁屏提醒"
             enableLights(true)
             enableVibration(true)
+            vibrationPattern = ALERT_VIBRATION_PATTERN
+            setSound(defaultSoundUri, audioAttributes)
+            setShowBadge(true)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
         manager.createNotificationChannel(keepAliveChannel)
         manager.createNotificationChannel(alertsChannel)
+    }
+
+    fun openAlertChannelSettings(context: Context): Boolean {
+        ensureChannels(context)
+        return try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL_ALERTS)
+                }
+            } else {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+                context.startActivity(fallback)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -140,16 +189,23 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setSound(defaultSoundUri)
+            .setVibrate(ALERT_VIBRATION_PATTERN)
+            .setDefaults(NotificationCompat.DEFAULT_LIGHTS)
+            .setWhen(now)
+            .setShowWhen(true)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
             .setContentIntent(pendingIntent)
             .build()
 

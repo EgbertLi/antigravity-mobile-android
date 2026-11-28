@@ -89,6 +89,29 @@ class MainActivity : ComponentActivity() {
     private val splashTimeoutRunnable = Runnable {
         dismissSplashOverlay()
     }
+    private val bgStatusCheckRunnable = object : Runnable {
+        override fun run() {
+            if (!isAppInBackground || isFinishing || isDestroyed) return
+            if (isSmartNotifyEnabled() && NotificationHelper.hasNotificationPermission(this@MainActivity)) {
+                try {
+                    webView.resumeTimers()
+                    webView.evaluateJavascript("window.__agCheckStatus && window.__agCheckStatus();", null)
+                } catch (_: Exception) {}
+                mainHandler.postDelayed(this, 3000L)
+            }
+        }
+    }
+
+    private fun startBackgroundStatusPolling() {
+        mainHandler.removeCallbacks(bgStatusCheckRunnable)
+        if (isSmartNotifyEnabled() && NotificationHelper.hasNotificationPermission(this)) {
+            mainHandler.postDelayed(bgStatusCheckRunnable, 2500L)
+        }
+    }
+
+    private fun stopBackgroundStatusPolling() {
+        mainHandler.removeCallbacks(bgStatusCheckRunnable)
+    }
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var pendingCameraImageUri: Uri? = null
@@ -730,31 +753,21 @@ class MainActivity : ComponentActivity() {
         notifyBox.addView(smartRow)
         card.addView(notifyBox)
 
-        // Quick Tools Row: Reload | Test Notification | Battery Optimization
-        val quickRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(12)
-            }
-        }
-
-        fun makeChipButton(label: String, onClick: () -> Unit): TextView {
+        // Quick Tools Grid (2x2): Reload | Test Notification / Floating Banner Settings | Battery Optimization
+        fun makeChipButton(label: String, isLastInRow: Boolean = false, onClick: () -> Unit): TextView {
             return TextView(context).apply {
                 text = label
-                textSize = 12f
+                textSize = 12.5f
                 gravity = Gravity.CENTER
                 setTextColor(Color.parseColor("#E2E8F0"))
-                setPadding(dp(8), dp(9), dp(8), dp(9))
+                setPadding(dp(8), dp(10), dp(8), dp(10))
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor("#0F172A"))
                     cornerRadius = 8 * density
                     setStroke((1 * density).toInt(), Color.parseColor("#334155"))
                 }
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(6)
+                    marginEnd = if (isLastInRow) 0 else dp(8)
                 }
                 isClickable = true
                 isFocusable = true
@@ -762,12 +775,22 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val reloadChip = makeChipButton("🔄 刷新") {
+        val quickRow1 = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        }
+
+        val reloadChip = makeChipButton("🔄 刷新页面") {
             dialog.dismiss()
             webView.reload()
             applyImmersiveFullScreen()
         }
-        val testNotifyChip = makeChipButton("🧪 测试通知") {
+        val testNotifyChip = makeChipButton("🧪 测试悬浮通知", isLastInRow = true) {
             if (!NotificationHelper.hasNotificationPermission(context)) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -777,28 +800,45 @@ class MainActivity : ComponentActivity() {
             } else {
                 val sent = NotificationHelper.showAlertNotification(
                     context = context,
-                    rawTitle = "Antigravity 系统通知已就绪",
-                    rawBody = "这是一条测试推送：任务完成或等待审批时会以系统弹窗提醒你。",
+                    rawTitle = "Antigravity 任务已完成",
+                    rawBody = "这是一条悬浮提醒测试：若仅出现在下拉栏，请点下方「悬浮通知设置」开启允许悬浮通知。",
                     tag = "ag_test_alert",
                     bypassDedup = true
                 )
                 Toast.makeText(
                     context,
-                    if (sent) "已发送测试通知，请查看顶部/锁屏通知栏" else "通知发送失败，请检查系统通知权限",
-                    Toast.LENGTH_SHORT
+                    if (sent) "已发送测试通知（如未顶部弹窗，请点「悬浮通知设置」开启）" else "通知发送失败，请检查系统通知权限",
+                    Toast.LENGTH_LONG
                 ).show()
             }
         }
-        val batteryChip = makeChipButton("⚡ 电池优化") {
-            openBatteryOptimizationSettings()
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+        quickRow1.addView(reloadChip)
+        quickRow1.addView(testNotifyChip)
+        card.addView(quickRow1)
+
+        val quickRow2 = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(12)
+            }
         }
 
-        quickRow.addView(reloadChip)
-        quickRow.addView(testNotifyChip)
-        quickRow.addView(batteryChip)
-        card.addView(quickRow)
+        val floatingNotifyChip = makeChipButton("📢 悬浮通知设置") {
+            if (NotificationHelper.openAlertChannelSettings(context)) {
+                Toast.makeText(context, "请开启「悬浮通知 / 横幅通知」与锁屏显示", Toast.LENGTH_LONG).show()
+            } else {
+                openAppNotificationSettings()
+            }
+        }
+        val batteryChip = makeChipButton("⚡ 电池优化设置", isLastInRow = true) {
+            openBatteryOptimizationSettings()
+        }
+        quickRow2.addView(floatingNotifyChip)
+        quickRow2.addView(batteryChip)
+        card.addView(quickRow2)
 
         // Account Switch & Reset Actions
         val accountActions = LinearLayout(context).apply {
@@ -1494,8 +1534,10 @@ class MainActivity : ComponentActivity() {
         fun notify(title: String?, body: String?, tag: String?, source: String?) {
             if (!isTrustedAntigravityUrl(currentWebUrl)) return
             val src = source ?: "web_api"
-            // Fallback heuristics should only trigger while the app is in background
-            if ((src == "dom_fallback" || src == "title_change") && (!isAppInBackground || !isSmartNotifyEnabled())) {
+            // Heuristic & task-completion notifications only fire while app is in background / unfocused
+            if ((src == "dom_fallback" || src == "title_change" || src == "turn_complete") &&
+                (!isAppInBackground || !isSmartNotifyEnabled())
+            ) {
                 return
             }
             NotificationHelper.showAlertNotification(
@@ -1584,6 +1626,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         isAppInBackground = false
+        stopBackgroundStatusPolling()
         syncBackgroundFlagToWebView(false)
         if (isKeepAliveEnabled() && NotificationHelper.hasNotificationPermission(this)) {
             KeepAliveService.start(this)
@@ -1593,12 +1636,19 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isAppInBackground = false
+        stopBackgroundStatusPolling()
         webView.resumeTimers()
         syncBackgroundFlagToWebView(false)
     }
 
     override fun onPause() {
         super.onPause()
+        isAppInBackground = true
+        syncBackgroundFlagToWebView(true)
+        try {
+            webView.evaluateJavascript("window.__agCaptureBackgroundSnapshot && window.__agCaptureBackgroundSnapshot();", null)
+        } catch (_: Exception) {}
+        startBackgroundStatusPolling()
         webView.url?.let { currentUrl ->
             currentWebUrl = currentUrl
             if (currentUrl.startsWith("https://antigravity.google.com") &&
@@ -1621,11 +1671,13 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         isAppInBackground = true
         syncBackgroundFlagToWebView(true)
+        startBackgroundStatusPolling()
         CookieManager.getInstance().flush()
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(splashTimeoutRunnable)
+        stopBackgroundStatusPolling()
         stopSplashAnimations()
         try {
             fileUploadCallback?.onReceiveValue(null)

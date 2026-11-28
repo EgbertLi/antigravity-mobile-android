@@ -97,27 +97,148 @@ object WebBridgeScript {
                 }
             } catch (e) {}
 
-            // 3. Smart background attention fallback (title + approval/alert prompt observer)
+            // 3. Smart task-completion & approval notification engine
             var lastFallbackAt = 0;
             var lastFallbackKey = '';
-            var FALLBACK_COOLDOWN_MS = 12000;
+            var FALLBACK_COOLDOWN_MS = 8000;
 
-            function maybeSendFallback(title, body, key) {
-                if (!window.__agInBackground) return;
+            var wasWorking = false;
+            var idleSince = 0;
+            var lastTextLen = 0;
+            var lastTextChangedAt = 0;
+            var bgSnapshot = null;
+
+            function isEffectivelyBackground() {
+                return Boolean(window.__agInBackground || document.hidden);
+            }
+
+            function maybeSendAlert(title, body, key, tag, source) {
+                if (!isEffectivelyBackground()) return;
                 try {
                     if (!bridge.isSmartFallbackEnabled()) return;
                 } catch (e) {
                     return;
                 }
                 var now = Date.now();
-                if (key === lastFallbackKey && (now - lastFallbackAt) < 30000) return;
+                if (key === lastFallbackKey && (now - lastFallbackAt) < 25000) return;
                 if ((now - lastFallbackAt) < FALLBACK_COOLDOWN_MS) return;
                 lastFallbackAt = now;
                 lastFallbackKey = key;
                 try {
-                    bridge.notify(title, body, 'ag_smart_fallback', 'dom_fallback');
+                    bridge.notify(title, body, tag || 'ag_smart_fallback', source || 'dom_fallback');
                 } catch (e) {}
             }
+
+            function isElVisible(el) {
+                if (!el) return false;
+                var rect = el.getBoundingClientRect();
+                if (rect.width <= 2 || rect.height <= 2) return false;
+                var style = window.getComputedStyle(el);
+                if (!style || style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') < 0.05) {
+                    return false;
+                }
+                return true;
+            }
+
+            var workingTextRe = /^(working|thinking|running|generating|planning|analyzing|searching|正在工作|思考中|处理中|运行中)(\.{0,3})$/i;
+            var stopBtnRe = /\b(stop|cancel generation|abort)\b|停止|取消生成/i;
+
+            function isAgentWorking() {
+                try {
+                    // Check Stop generation button (outside modal dialogs)
+                    var btns = document.querySelectorAll('button, [role="button"]');
+                    for (var i = 0; i < btns.length; i++) {
+                        var b = btns[i];
+                        if (b.disabled || !isElVisible(b)) continue;
+                        if (b.closest && b.closest('[role="dialog"]')) continue;
+                        var combined = [
+                            b.getAttribute('aria-label') || '',
+                            b.getAttribute('title') || '',
+                            b.getAttribute('data-testid') || '',
+                            (b.innerText || '').trim()
+                        ].join(' ');
+                        if (stopBtnRe.test(combined)) return true;
+                    }
+
+                    // Check explicit busy / progressbar elements
+                    var busies = document.querySelectorAll('[aria-busy="true"], [role="progressbar"]');
+                    for (var p = 0; p < busies.length; p++) {
+                        if (isElVisible(busies[p])) return true;
+                    }
+
+                    // Check visible 'Working' / 'Thinking' shimmer label inside chat thread
+                    var nodes = document.querySelectorAll('span, div, p, button');
+                    for (var k = nodes.length - 1; k >= 0; k--) {
+                        var el = nodes[k];
+                        if (el.childElementCount > 2) continue;
+                        var txt = (el.textContent || '').trim();
+                        if (txt.length >= 4 && txt.length <= 24 && workingTextRe.test(txt)) {
+                            if (isElVisible(el)) return true;
+                        }
+                    }
+                } catch (e) {}
+                return false;
+            }
+
+            function countCompletedMarkers() {
+                var count = 0;
+                try {
+                    var workedRe = /^(worked|thought)\s+for\s+\d+/i;
+                    var els = document.querySelectorAll('button, span, div');
+                    for (var i = 0; i < els.length; i++) {
+                        var el = els[i];
+                        if (el.childElementCount > 2) continue;
+                        var txt = (el.textContent || '').trim();
+                        if (txt.length >= 8 && txt.length <= 36 && workedRe.test(txt)) {
+                            count++;
+                        }
+                    }
+                    var copyBtns = document.querySelectorAll('button[aria-label*="copy" i], button[aria-label*="thumbs" i], button[aria-label*="good response" i]');
+                    count += copyBtns.length;
+                } catch (e) {}
+                return count;
+            }
+
+            function extractLatestReplyPreview() {
+                try {
+                    var ignoreRe = /^(working|thinking|worked for|thought for|just now|\d+[smhd] ago|copy|good|bad|retry|edit|send|files|folder|mentions|actions)/i;
+                    var blocks = document.querySelectorAll('p, li, pre, h2, h3, article');
+                    var pieces = [];
+                    for (var i = blocks.length - 1; i >= 0 && pieces.length < 2; i--) {
+                        var el = blocks[i];
+                        if (el.closest && el.closest('nav, aside, header, footer, textarea, [contenteditable="true"], [role="dialog"]')) continue;
+                        if (!isElVisible(el)) continue;
+                        var txt = (el.innerText || '').trim().replace(/\s+/g, ' ');
+                        if (txt.length < 4 || ignoreRe.test(txt)) continue;
+                        pieces.unshift(txt);
+                    }
+                    var joined = pieces.join(' ').trim();
+                    if (joined.length > 96) {
+                        joined = joined.slice(0, 96) + '…';
+                    }
+                    return joined;
+                } catch (e) {
+                    return '';
+                }
+            }
+
+            window.__agCaptureBackgroundSnapshot = function() {
+                try {
+                    var textLen = (document.body && document.body.innerText) ? document.body.innerText.length : 0;
+                    var workingNow = isAgentWorking();
+                    if (workingNow) {
+                        wasWorking = true;
+                        idleSince = 0;
+                    }
+                    lastTextLen = textLen;
+                    lastTextChangedAt = Date.now();
+                    bgSnapshot = {
+                        capturedAt: Date.now(),
+                        textLen: textLen,
+                        completedMarkers: countCompletedMarkers()
+                    };
+                } catch (e) {}
+            };
 
             // 3a. Title change watcher
             var lastTitle = document.title || '';
@@ -128,7 +249,7 @@ object WebBridgeScript {
                 if (current && current !== lastTitle) {
                     lastTitle = current;
                     if (titleAlertRe.test(current)) {
-                        maybeSendFallback('Antigravity 状态更新', current, 'title:' + current);
+                        maybeSendAlert('Antigravity 状态更新', current, 'title:' + current, 'ag_title_alert', 'title_change');
                     }
                 }
             }
@@ -144,55 +265,117 @@ object WebBridgeScript {
                 }
             } catch (e) {}
 
-            // 3b. Throttled DOM watcher for approval / confirmation prompts while in background
-            var domTimer = null;
+            // 3b. Unified status checker (called by MutationObserver AND native Kotlin background heartbeat)
             var approvalBtnRe = /^(approve|allow|allow once|allow always|accept|proceed|run command|confirm|reject|deny|批准|允许|继续执行|确认执行|同意)$/i;
 
-            function scanForApprovalPrompt() {
-                domTimer = null;
-                if (!window.__agInBackground) return;
+            window.__agCheckStatus = function() {
                 try {
+                    var now = Date.now();
+                    var workingNow = isAgentWorking();
+                    var currentTextLen = (document.body && document.body.innerText) ? document.body.innerText.length : 0;
+
+                    if (Math.abs(currentTextLen - lastTextLen) >= 8) {
+                        lastTextLen = currentTextLen;
+                        lastTextChangedAt = now;
+                    }
+
+                    if (workingNow) {
+                        wasWorking = true;
+                        idleSince = 0;
+                    } else if (wasWorking) {
+                        if (idleSince === 0) {
+                            idleSince = now;
+                        } else if ((now - idleSince) >= 1800) {
+                            // Agent transitioned from Working -> Idle cleanly for >= 1.8s
+                            wasWorking = false;
+                            idleSince = 0;
+                            if (isEffectivelyBackground()) {
+                                var preview = extractLatestReplyPreview();
+                                bgSnapshot = {
+                                    capturedAt: now,
+                                    textLen: currentTextLen,
+                                    completedMarkers: countCompletedMarkers()
+                                };
+                                maybeSendAlert(
+                                    'Antigravity 任务已完成',
+                                    preview || '任务已处理完成，点击查看结果',
+                                    'done:' + currentTextLen + ':' + preview.slice(0, 24),
+                                    'ag_turn_done',
+                                    'turn_complete'
+                                );
+                                return;
+                            }
+                        }
+                    }
+
+                    if (!isEffectivelyBackground()) return;
                     if (!bridge.isSmartFallbackEnabled()) return;
-                } catch (e) {
-                    return;
-                }
 
-                // Check alert dialogs / urgent banners
-                var dialogs = document.querySelectorAll('[role="alertdialog"], [role="alert"]');
-                for (var i = 0; i < dialogs.length; i++) {
-                    var d = dialogs[i];
-                    if (d.offsetParent === null) continue;
-                    var text = (d.innerText || '').trim().replace(/\s+/g, ' ');
-                    if (text.length >= 6 && /(approve|allow|permission|confirm|proceed|error|failed|审批|确认|权限|等待|完成)/i.test(text)) {
-                        var snippet = text.length > 100 ? text.slice(0, 100) + '…' : text;
-                        maybeSendFallback('Antigravity 需要你的注意', snippet, 'dlg:' + snippet.slice(0, 40));
-                        return;
+                    // Check for approval dialogs / urgent alerts first
+                    var dialogs = document.querySelectorAll('[role="alertdialog"], [role="alert"]');
+                    for (var i = 0; i < dialogs.length; i++) {
+                        var d = dialogs[i];
+                        if (!isElVisible(d)) continue;
+                        var text = (d.innerText || '').trim().replace(/\s+/g, ' ');
+                        if (text.length >= 6 && /(approve|allow|permission|confirm|proceed|error|failed|审批|确认|权限|等待|完成)/i.test(text)) {
+                            var snippet = text.length > 100 ? text.slice(0, 100) + '…' : text;
+                            maybeSendAlert('Antigravity 需要你的注意', snippet, 'dlg:' + snippet.slice(0, 40), 'ag_approval', 'dom_fallback');
+                            return;
+                        }
                     }
-                }
 
-                // Check visible approval action buttons
-                var buttons = document.querySelectorAll('button, [role="button"]');
-                for (var j = 0; j < buttons.length; j++) {
-                    var b = buttons[j];
-                    if (b.offsetParent === null || b.disabled) continue;
-                    var label = (b.innerText || b.getAttribute('aria-label') || '').trim();
-                    if (label.length > 0 && label.length <= 24 && approvalBtnRe.test(label)) {
-                        maybeSendFallback(
-                            'Antigravity 等待你确认',
-                            '检测到待审批操作（' + label + '），点击返回处理',
-                            'btn:' + label + ':' + (document.body.innerText || '').length
-                        );
-                        return;
+                    // Check visible approval action buttons
+                    var buttons = document.querySelectorAll('button, [role="button"]');
+                    for (var j = 0; j < buttons.length; j++) {
+                        var b = buttons[j];
+                        if (b.disabled || !isElVisible(b)) continue;
+                        var label = (b.innerText || b.getAttribute('aria-label') || '').trim();
+                        if (label.length > 0 && label.length <= 24 && approvalBtnRe.test(label)) {
+                            maybeSendAlert(
+                                'Antigravity 等待你确认',
+                                '检测到待审批操作（' + label + '），点击返回处理',
+                                'btn:' + label + ':' + currentTextLen,
+                                'ag_approval',
+                                'dom_fallback'
+                            );
+                            return;
+                        }
                     }
-                }
-            }
 
+                    // Fallback: if user switched away right after sending before 'Working' appeared,
+                    // detect new completed reply once text stops growing for >= 2s
+                    if (!workingNow && bgSnapshot && (now - bgSnapshot.capturedAt) >= 3000) {
+                        var markersNow = countCompletedMarkers();
+                        var grewEnough = (currentTextLen - bgSnapshot.textLen) >= 35 || markersNow > bgSnapshot.completedMarkers;
+                        var stabilized = (now - lastTextChangedAt) >= 2000;
+                        if (grewEnough && stabilized) {
+                            var replyPreview = extractLatestReplyPreview();
+                            bgSnapshot = {
+                                capturedAt: now,
+                                textLen: currentTextLen,
+                                completedMarkers: markersNow
+                            };
+                            maybeSendAlert(
+                                'Antigravity 收到新回复',
+                                replyPreview || '对话已有新回复，点击查看',
+                                'reply:' + currentTextLen + ':' + replyPreview.slice(0, 24),
+                                'ag_turn_done',
+                                'turn_complete'
+                            );
+                        }
+                    }
+                } catch (e) {}
+            };
+
+            var domTimer = null;
             try {
                 if (typeof MutationObserver !== 'undefined' && document.documentElement) {
                     new MutationObserver(function() {
-                        if (!window.__agInBackground) return;
                         if (domTimer !== null) return;
-                        domTimer = setTimeout(scanForApprovalPrompt, 2000);
+                        domTimer = setTimeout(function() {
+                            domTimer = null;
+                            window.__agCheckStatus();
+                        }, 1000);
                     }).observe(document.documentElement, {
                         childList: true,
                         subtree: true
