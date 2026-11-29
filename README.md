@@ -1,13 +1,14 @@
 # Antigravity Mobile (Enhanced Android Client)
 
-**An enhanced open-source Android WebView client for Google Antigravity (`antigravity.google.com`).**  
-**基于开源项目二次增强的 Google Antigravity 网页版 Android 客户端（支持云端会话与远程实例控制）。**
+**An unofficial, enhanced open-source Android WebView client for Google Antigravity (`antigravity.google.com`).**  
+**基于开源项目深度增强的 Google Antigravity 网页版 Android 客户端（非官方第三方开源版本）。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/Release-v1.3.0-1A73E8.svg)](https://github.com/EgbertLi/antigravity-mobile-android/releases)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 
-> Based on [SucyMambavarang/antigravity_app](https://github.com/SucyMambavarang/antigravity_app) (MIT License). All original MIT copyright and commit history are preserved.
+> Based on [SucyMambavarang/antigravity_app](https://github.com/SucyMambavarang/antigravity_app) (MIT License), with the original MIT license and upstream attribution preserved.
 
 [简体中文](#-简体中文) • [English](#-english)
 
@@ -15,20 +16,30 @@
 
 ## 🇨🇳 简体中文
 
-### ✨ 主要特性（v1.2.10）
-- **均衡模式移动端易触控优化**：针对手机拇指操作强化顶栏图标、底部输入框（`+`、`🛡️` 权限与 `→` 发送统一 40×40 圆形与 10px 间距）、审批按钮组与会话列表热区，精准保护右上角头像与图标字体对齐；三指菜单支持免刷新实时开关对比，结合独立 `data-ag-touch-enabled` 属性、SPA 路由拦截与前台轻量巡检确保跨页切换永不失效。
-- **`Add Context` 三格上传卡片与直达相册/相机**：在网页点 `+` 弹出的 `Add Context` 底部菜单中，将高频上传项（**Photos 相册多选**、**Camera 拍照上传**、**Files 系统文件**）重构为顶部 3 格圆角大卡片，下方分组呈现 `Folder / Mentions / Actions`，并严格限定仅作用于浮层菜单，彻底避免误匹配聊天正文。
-- **手机端完整 `Project Settings` 适配**：平时 100% 保持原汁原味的手机布局；长按项目点击 `Project Settings`（或在移动端设置中点击 `Projects`）时，自动以无闪屏过渡唤起完整项目设置（`Resources / + Add Resource`、`Add GitHub resources`、`Setup script`、`Delete Project`），顶部单行标签栏与右侧独立 `40×40` 圆形关闭钮严格分离不压字、自动隐藏底层穿透头像，所有二级弹窗约束在手机屏宽内，关闭即自动还原纯手机布局。
-- **常驻系统状态栏 & 网页主题实时融色**：正常显示顶部状态栏与底部手势条，并实时采样网页真实表面背景色同步系统栏颜色与图标反色，浅色/深色无缝一体，告别上下蓝灰/黑边。
-- **键盘 / 语音输入法自动顶起**：接入 `WindowInsetsCompat.Type.ime()` 动态内边距，打开输入法或语音键盘不再遮挡输入框和发送栏。
+### ✨ 主要特性（v1.3.0）
+- **全新现代品牌图标 & 无裁边开屏页**：采用钴蓝深靛渐变与纯白悬浮丝带 `A` 图标，严格居中对齐 Android `66dp` 安全显示区并配套极简状态栏通知图标；开屏呼吸动画完整无裁边。
+- **Material 3 双形态控制中心（平时 100% 隐藏）**：
+  - **三指轻点**：任意页面随时唤出 Material 3 底部快捷抽屉（刷新页面、切换 Google 多账号、3 个核心功能开关、折叠式高级排障）；
+  - **网页设置直达**：在网页 `Settings` 菜单内注入原生风格 `Client Settings >`，点击零闪烁右进左出原生二级子页（`< Back` 平滑返回设置列表）；
+  - 自动跟随网页浅色/深色主题切换，无常驻底部导航栏干扰。
+- **顶部 `2dp` 极细加载进度条 & 原生断网重试页**：页面加载时顶部平滑推进并在完成后柔和淡出；断网或加载失败时以 Material 3 原生页替代 Chrome 默认错误页，提供「重新加载」与「打开控制中心 / 检查网址」。
+- **均衡模式移动端易触控优化**：针对手机拇指操作优化顶栏图标、底部输入框（`+`、`🛡️` 权限与 `→` 发送统一 40×40 圆形与 10px 间距）、审批按钮组、会话列表以及 **`Queued Messages` 排队消息卡片**操作按钮（`→` / `✎` / `🗑`）；隐藏顶栏低频 `Send feedback` 感叹号气泡并自动重排右侧间距（保留 `Settings → Give Feedback`）；控制中心支持免刷新实时开关对比。
+- **`Add Context` 三格上传卡片与直达相册/相机**：在 `+` 号 `Add Context` 底部菜单中，将高频上传项（**Photos 相册多选**、**Camera 拍照上传**、**Files 系统文件**）重排为顶部 3 格圆角大卡片，下方分组呈现 `Folder / Mentions / Actions`。
+- **手机端完整 `Project Settings` 单列适配**：平时 100% 保持原手机布局；长按项目点 `Project Settings` 或在 `Settings` 中点 `Projects >`（自动跳过 `General` 直达首个项目标签）时，以无闪屏主题色遮罩过渡唤起完整项目设置（`Resources / + Add Resource`、`Add GitHub resources`、`Setup script`、`Delete Project`），单行标签栏与独立 `40×40` 圆形关闭钮不压字，所有二级弹窗约束在手机屏宽内，关闭即自动还原纯手机布局。
+- **手感与阅读细节打磨**：
+  - 实时采样网页真实背景色同步系统状态栏与导航栏，浅色/深色无缝一体；
+  - 流畅软键盘顶起与收起，无二次抖动与滞后；关键操作附带克制轻触觉反馈；
+  - 代码块 `<pre>` `12px` 柔和圆角，代码块与宽表格加入 `overscroll-behavior-x: contain`，横向滑代码不易误触边缘返回手势。
 - **原生级侧滑返回手势**：通过 `OnBackPressedDispatcher` 智能返回：先关二级弹窗/弹层 → 会话页返回侧边栏首页 → 首页双滑「再返回一次退到后台」（防误触退出、不回弹旧会话）。
 - **麦克风 / 语音 & 相机权限**：完整实现 `WebChromeClient.onPermissionRequest` 动态授权与媒体播放配置，支持网页语音交互。
 - **后台保活 & 悬浮系统通知**：
   - `dataSync` 前台保活服务 + 2 秒后台原生心跳；
-  - 桥接网页 `Notification` API，并在后台任务完成/收到新回复或需要审批时弹出顶部悬浮通知（带最新回复摘要），自动忽略后台任务条（`N task running`）的停止按钮防止误判抑制通知；
-  - 三指轻点菜单内置 **📢 悬浮通知设置**、**🧪 测试悬浮通知**、**⚡ 电池优化设置** 一键直达按钮（适配小米澎湃 OS / MIUI 等国产系统）。
-- **完整文件下载 & APK 一键安装**：支持 `https://` 与网页 `blob:`/`data:` 文件下载，自动识别真实文件名（如 `.apk`）保存到手机 `Download` 目录；内置 `REQUEST_INSTALL_PACKAGES` 权限与未知来源授权引导，点击「下载完成」通知即可直接安装更新。
-- **三指快捷菜单 & 多账号切换**：任意页面三指轻点即可切 Google 多账号（记住 `/u/0/`、`/u/1/`）、清缓存重登、刷新或实时调整通知与易触控开关。
+  - 桥接网页 `Notification` API，并在后台任务完成/收到新回复或需要审批时弹出顶部悬浮通知（带最新回复摘要），自动忽略后台任务条（`N task running`）停止按钮防止误抑制通知；
+  - 控制中心高级排障内置 **测试通知**、**悬浮设置**、**电池优化** 一键直达入口（适配小米澎湃 OS / MIUI 等国产系统）。
+- **完整文件下载 & APK 一键安装**：支持 `https://`、`blob:`、`data:` 下载与真实文件名还原，内置 `REQUEST_INSTALL_PACKAGES` 权限与未知来源授权引导，点击「下载完成」通知即可直接安装更新。
+
+### 📥 下载安装
+前往 [Releases](https://github.com/EgbertLi/antigravity-mobile-android/releases) 页面下载最新版的 `Antigravity-Mobile-v*.apk` 直接安装即可。
 
 ### 🛠️ 本地编译
 ```bash
@@ -41,16 +52,18 @@
 
 ## 🌐 English
 
-### ✨ Highlights (v1.2.10)
-- **Balanced Mobile Touch Comfort Mode**: Enlarges high-frequency mobile targets (top header icons, unified 40×40 circular `+` / permission shield / send composer buttons with 10px spacing, approval action bars, and conversation rows) with invisible hit-slop while preserving avatar alignment; includes a live no-reload toggle in the 3-finger menu, SPA route hooks, and a lightweight foreground watchdog so sizing persists cleanly across views.
-- **3-Card Upload Grid in `Add Context` (Photos, Camera & Files)**: Redesigns the `+` `Add Context` bottom sheet into a 3-column mobile card grid for **Photos** (Android Photo Picker multi-select), **Camera** (`FileProvider`), and **Files** above grouped workspace context rows (`Folder / Mentions / Actions`), strictly scoped to floating overlays so chat prose is never matched.
-- **Mobile-Adapted `Project Settings` Sheet**: Keeps pure mobile layout everywhere; when tapping `Project Settings` on a project (or `Projects` in the mobile Settings sheet), smoothly mounts the full Project Settings panel (`Resources / + Add Resource`, `Add GitHub resources`, `Setup script`, `Delete Project`) in a single-column mobile layout with a dedicated right-side circular close button (`calc(100% - 56px)` tab strip with zero overlap, hidden background header avatar) and screen-clamped sub-popups, then restores pure mobile mode automatically on close.
-- **Live Seamless System Bar Theme Sync**: Continuously samples the web page's real surface color and syncs Android status/navigation bar colors and icon contrast seamlessly across pure-black dark mode, light mode, and in-app theme switches.
-- **IME / Voice Keyboard Resize**: Dynamic `WindowInsetsCompat.Type.ime()` padding keeps the composer bar visible above text and voice keyboards.
-- **Smart Edge-Swipe Back Navigation**: Closes sub-popovers and modals first, navigates from conversations back to the sidebar root, and uses double-back-to-background at the root without bouncing back into closed conversations.
-- **Microphone / Camera Permissions**: Runtime `RECORD_AUDIO` and `CAMERA` handling via `WebChromeClient.onPermissionRequest`.
-- **Background Keep-Alive & Floating Heads-Up Notifications**: Foreground `dataSync` service, 2-second native background heartbeat, Web Notification API bridge, and background new-reply / approval floating alerts (ignoring background task tray stop buttons so active daemons never block reply alerts) with quick shortcuts for channel & battery settings.
-- **Full File Downloads & 1-Tap APK Install**: Supports `https://`, `blob:`, and `data:` downloads with real `<a download>` filename preservation, `REQUEST_INSTALL_PACKAGES` declaration, and automatic unknown-app-sources prompt + installer launch from the download-complete notification.
+### ✨ Highlights (v1.3.0)
+- **Modern App Icon & Polished Splash Screen**: Features a cobalt-to-indigo gradient icon with a frosted-white levitating ribbon `A` centered strictly inside Android's `66dp` adaptive safe zone, paired with a crisp monochrome status-bar notification icon (`ic_stat_antigravity`) and clip-free breathing splash animation.
+- **Dual-Mode Material 3 Control Center (100% Hidden Until Needed)**:
+  - **3-Finger Tap**: Opens a refined Jetpack Compose Material 3 Bottom Sheet from anywhere (reload, switch Google accounts, 3 core toggles, and collapsible diagnostics/URL settings);
+  - **`Settings → Client Settings >`**: Pushes a seamless, zero-flash horizontal native sub-page (`< Back` returns cleanly to the web Settings list);
+  - Automatically syncs with live Light/Dark web themes with zero permanent bottom navigation bar clutter.
+- **Top `2dp` Smooth Loading Bar & Native Offline Retry Screen**: Subtle animated top progress bar that fades out cleanly on completion, plus a Material 3 offline/error fallback replacing Chrome's default error page.
+- **Balanced Mobile Touch Comfort & Top-Bar Declutter**: Enlarges high-frequency mobile targets (top header icons, unified 40×40 circular `+` / permission shield / send composer buttons with 10px spacing, approval bars, conversation rows, and **`Queued Messages`** action buttons), hides the redundant top-bar `Send feedback` icon while rebalancing right-side spacing (keeping `Settings → Give Feedback`), and provides a live no-reload toggle.
+- **3-Card Upload Grid in `Add Context` (Photos, Camera & Files)**: Redesigns the `+` `Add Context` bottom sheet into a 3-column card grid for **Photos** (Android Photo Picker multi-select), **Camera** (`FileProvider`), and **Files** above grouped workspace context rows (`Folder / Mentions / Actions`).
+- **Mobile-Adapted `Project Settings` Sheet**: Keeps pure mobile layout everywhere; when tapping `Project Settings` on a project (or `Settings → Projects >`, which automatically jumps to your first project tab), smoothly presents full Project Settings (`Resources / + Add Resource`, `Add GitHub resources`, `Setup script`, `Delete Project`) in a single-column mobile layout with screen-clamped sub-popups and restores pure mobile mode on close.
+- **Native Polish & Reading Comfort**: Live system-bar color sync, responsive IME keyboard handling without post-focus jiggle or close lag, subtle haptic feedback, `12px` rounded `<pre>` code blocks, and `overscroll-behavior-x: contain` on code blocks and wide tables to prevent accidental back-swipes.
+- **Smart Edge-Swipe Back, Permissions, Notifications & Downloads**: Context-aware back navigation with double-back protection, runtime mic/camera permissions, `dataSync` foreground keep-alive with floating reply/approval alerts, and `https://` / `blob:` / `data:` downloads with 1-tap APK install flow.
 
 ### 🛠️ Building from Source
 ```bash
@@ -59,6 +72,10 @@
 
 ---
 
+## ⚠️ Disclaimer / 免责声明
+- **English**: This is an **unofficial, independent third-party open-source client** wrapper for the Google Antigravity web app. It is **not affiliated with, endorsed by, or sponsored by Google LLC**. All trademarks and web service content belong to their respective owners.
+- **中文**：本项目为**非官方的独立第三方开源客户端**，仅对 Google Antigravity 网页端提供移动端 WebView 体验增强，与 Google LLC 无任何官方关联、背书或授权关系。所有商标及网页服务内容均归原权利人所有。
+
 ## 🙏 Credits & License
-- Upstream project: [SucyMambavarang/antigravity_app](https://github.com/SucyMambavarang/antigravity_app)
+- Upstream project: [SucyMambavarang/antigravity_app](https://github.com/SucyMambavarang/antigravity_app) (MIT License)
 - Licensed under the [MIT License](LICENSE).
