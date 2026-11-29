@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
         const val PREFS_NAME = "antigravity_prefs"
         const val KEY_KEEP_ALIVE_ENABLED = "keep_alive_enabled"
         const val KEY_SMART_NOTIFY_ENABLED = "smart_notify_enabled"
+        const val KEY_TOUCH_COMFORT_ENABLED = "touch_comfort_enabled"
         private const val KEY_SESSION_URL = "session_target_url"
         private const val KEY_NOTIFICATION_PROMPTED = "notification_prompted"
         private const val DEFAULT_TEMPLATE_URL = "https://antigravity.google.com"
@@ -83,6 +84,12 @@ class MainActivity : ComponentActivity() {
 
     @Volatile
     private var currentWebUrl: String = DEFAULT_TEMPLATE_URL
+
+    @Volatile
+    private var syncedBarColor: Int? = null
+
+    @Volatile
+    private var syncedIsDark: Boolean? = null
 
     private var lastRootBackPressedAt = 0L
     private var lastImeBottomInset = 0
@@ -187,6 +194,18 @@ class MainActivity : ComponentActivity() {
         deliverFileUploadResult(if (success && uri != null) arrayOf(uri) else null)
     }
 
+    private var pendingInstallApkUri: Uri? = null
+
+    private val installPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apkUri = pendingInstallApkUri
+        pendingInstallApkUri = null
+        if (apkUri != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
+            launchApkInstaller(apkUri)
+        }
+    }
+
     private val cameraPermissionForCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -256,7 +275,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val isDark = isDarkMode()
-        val adaptiveBgColor = if (isDark) Color.parseColor("#0F172A") else Color.parseColor("#FFFFFF")
+        val adaptiveBgColor = if (isDark) Color.parseColor("#0B0B0D") else Color.parseColor("#FFFFFF")
 
         rootContainer = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -336,6 +355,60 @@ class MainActivity : ComponentActivity() {
                 showSessionConfigDialog(isFirstLaunch = true)
             }
         }
+
+        handleLaunchIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent?.action != NotificationHelper.ACTION_OPEN_DOWNLOADED_APK) return
+        val uriStr = intent.getStringExtra(NotificationHelper.EXTRA_APK_URI) ?: return
+        val apkUri = try {
+            Uri.parse(uriStr)
+        } catch (_: Exception) {
+            return
+        }
+        openDownloadedApk(apkUri)
+    }
+
+    private fun openDownloadedApk(apkUri: Uri) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallApkUri = apkUri
+            try {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+                Toast.makeText(
+                    this,
+                    "请开启「允许来自此来源的应用」，返回后将自动开始安装",
+                    Toast.LENGTH_LONG
+                ).show()
+                installPermissionLauncher.launch(permIntent)
+            } catch (_: Exception) {
+                pendingInstallApkUri = null
+                Toast.makeText(this, "请在系统设置中允许 Antigravity 安装未知应用", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        launchApkInstaller(apkUri)
+    }
+
+    private fun launchApkInstaller(apkUri: Uri) {
+        try {
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(installIntent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "无法直接拉起安装器，请前往「文件管理 → Download」点击安装", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun initNotificationsAndKeepAlive() {
@@ -387,6 +460,24 @@ class MainActivity : ComponentActivity() {
             .edit()
             .putBoolean(KEY_SMART_NOTIFY_ENABLED, enabled)
             .apply()
+    }
+
+    private fun isTouchComfortEnabled(): Boolean {
+        return getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_TOUCH_COMFORT_ENABLED, true)
+    }
+
+    private fun setTouchComfortEnabled(enabled: Boolean) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_TOUCH_COMFORT_ENABLED, enabled)
+            .apply()
+        try {
+            webView.evaluateJavascript(
+                "window.__agSetTouchComfort && window.__agSetTouchComfort($enabled);",
+                null
+            )
+        } catch (_: Exception) {}
     }
 
     private fun createSplashOverlay(isDark: Boolean, bgColor: Int): FrameLayout {
@@ -586,8 +677,15 @@ class MainActivity : ComponentActivity() {
 
     private fun applyImmersiveFullScreen() {
         try {
-            val isDark = isDarkMode()
-            val barColor = if (isDark) Color.parseColor("#0F172A") else Color.parseColor("#FFFFFF")
+            val isDark = syncedIsDark ?: isDarkMode()
+            val barColor = syncedBarColor
+                ?: if (isDark) Color.parseColor("#0B0B0D") else Color.parseColor("#FFFFFF")
+            if (::rootContainer.isInitialized) {
+                rootContainer.setBackgroundColor(barColor)
+            }
+            if (::webView.isInitialized) {
+                webView.setBackgroundColor(barColor)
+            }
             @Suppress("DEPRECATION")
             run {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
@@ -763,6 +861,27 @@ class MainActivity : ComponentActivity() {
         smartRow.addView(smartLabel)
         smartRow.addView(smartSwitch)
         notifyBox.addView(smartRow)
+
+        val touchComfortRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(2))
+        }
+        val touchComfortLabel = TextView(context).apply {
+            text = "👆 移动端易触控优化（均衡放大图标/按钮）"
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val touchComfortSwitch = Switch(context).apply {
+            isChecked = isTouchComfortEnabled()
+            setOnCheckedChangeListener { _, checked ->
+                setTouchComfortEnabled(checked)
+            }
+        }
+        touchComfortRow.addView(touchComfortLabel)
+        touchComfortRow.addView(touchComfortSwitch)
+        notifyBox.addView(touchComfortRow)
         card.addView(notifyBox)
 
         // Quick Tools Grid (2x2): Reload | Test Notification / Floating Banner Settings | Battery Optimization
@@ -1087,6 +1206,10 @@ class MainActivity : ComponentActivity() {
                 dismissSplashOverlay()
                 if (isTrustedAntigravityUrl(url)) {
                     view?.evaluateJavascript(WebBridgeScript.NOTIFICATION_AND_DOWNLOAD_SHIM_JS, null)
+                    view?.evaluateJavascript(
+                        "window.__agSetTouchComfort && window.__agSetTouchComfort(${isTouchComfortEnabled()});",
+                        null
+                    )
                 }
             }
 
@@ -1119,6 +1242,10 @@ class MainActivity : ComponentActivity() {
                 if (isTrustedAntigravityUrl(url)) {
                     view?.evaluateJavascript(WebBridgeScript.NOTIFICATION_AND_DOWNLOAD_SHIM_JS, null)
                     syncBackgroundFlagToWebView(isAppInBackground)
+                    view?.evaluateJavascript(
+                        "window.__agSetTouchComfort && window.__agSetTouchComfort(${isTouchComfortEnabled()});",
+                        null
+                    )
                 }
 
                 // Inject AGY chat panel auto-expansion script
@@ -1464,6 +1591,31 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun isSmartFallbackEnabled(): Boolean {
             return isSmartNotifyEnabled()
+        }
+
+        @JavascriptInterface
+        fun isTouchComfortEnabled(): Boolean {
+            return this@MainActivity.isTouchComfortEnabled()
+        }
+
+        @JavascriptInterface
+        fun syncThemeColor(colorHex: String?, isDarkBg: Boolean) {
+            if (!isTrustedAntigravityUrl(currentWebUrl)) return
+            val trimmed = colorHex?.trim() ?: return
+            if (!Regex("""^#[0-9a-fA-F]{6}$""").matches(trimmed)) return
+            val parsedColor = try {
+                Color.parseColor(trimmed)
+            } catch (_: Exception) {
+                return
+            }
+            if (syncedBarColor == parsedColor && syncedIsDark == isDarkBg) return
+            syncedBarColor = parsedColor
+            syncedIsDark = isDarkBg
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    applyImmersiveFullScreen()
+                }
+            }
         }
 
         @JavascriptInterface

@@ -223,6 +223,10 @@ object NotificationHelper {
         }
     }
 
+    const val ACTION_OPEN_DOWNLOADED_APK = "com.example.antigravity.ACTION_OPEN_DOWNLOADED_APK"
+    const val EXTRA_APK_URI = "extra_apk_uri"
+    const val EXTRA_APK_MIME = "extra_apk_mime"
+
     fun showDownloadCompleteNotification(
         context: Context,
         filename: String,
@@ -232,7 +236,17 @@ object NotificationHelper {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
 
-        val openIntent = if (fileUri != null) {
+        val isApk = mimeType == "application/vnd.android.package-archive" ||
+            filename.endsWith(".apk", ignoreCase = true)
+
+        val openIntent = if (fileUri != null && isApk) {
+            Intent(context, MainActivity::class.java).apply {
+                action = ACTION_OPEN_DOWNLOADED_APK
+                putExtra(EXTRA_APK_URI, fileUri.toString())
+                putExtra(EXTRA_APK_MIME, mimeType)
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+        } else if (fileUri != null) {
             Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(fileUri, mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
