@@ -23,6 +23,7 @@ object NotificationHelper {
     private const val LEGACY_CHANNEL_ALERTS = "antigravity_alerts"
     const val CHANNEL_ALERTS = "antigravity_alerts_v2"
     const val KEEP_ALIVE_NOTIFICATION_ID = 1001
+    private const val BRAND_ACCENT_COLOR = 0xFF1A73E8.toInt()
 
     private val alertIdCounter = AtomicInteger(2000)
     private val ALERT_VIBRATION_PATTERN = longArrayOf(0L, 220L, 120L, 220L)
@@ -146,7 +147,8 @@ object NotificationHelper {
         )
 
         return NotificationCompat.Builder(context, CHANNEL_KEEP_ALIVE)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_antigravity)
+            .setColor(BRAND_ACCENT_COLOR)
             .setContentTitle("Antigravity 后台运行中")
             .setContentText("保持连接以接收实时任务与审批通知")
             .setOngoing(true)
@@ -192,7 +194,8 @@ object NotificationHelper {
         val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_antigravity)
+            .setColor(BRAND_ACCENT_COLOR)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -265,7 +268,8 @@ object NotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_antigravity)
+            .setColor(BRAND_ACCENT_COLOR)
             .setContentTitle("下载完成：$filename")
             .setContentText("已保存到手机 Download（下载）目录，点击直接打开")
             .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -947,18 +947,19 @@ object WebBridgeScript {
                 }
             };
 
-            // 6. Keep focused input box visible above keyboard / voice IME
+            // 6. Keep focused input box visible above keyboard / voice IME (only scroll if actually clipped)
             window.__agOnImeShown = function() {
                 try {
                     var active = document.activeElement;
                     if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable)) {
                         setTimeout(function() {
                             try {
-                                active.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                            } catch (e) {
-                                try { active.scrollIntoView(false); } catch (e2) {}
-                            }
-                        }, 80);
+                                var r = active.getBoundingClientRect();
+                                var vh = window.innerHeight || 0;
+                                if (vh > 0 && r.top >= 4 && r.bottom <= vh - 4) return;
+                                active.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+                            } catch (e) {}
+                        }, 60);
                     }
                 } catch (e) {}
             };
@@ -1336,6 +1337,7 @@ object WebBridgeScript {
                 var psDesktopSeen = false;
                 var psTier2Applied = false;
                 var psAutoClickedProject = false;
+                var psPreferFirstProject = false;
                 var psClosingRequested = false;
                 var psWatchInterval = null;
                 var psDomObserver = null;
@@ -1806,11 +1808,15 @@ object WebBridgeScript {
                     } catch (e) {}
                 }
 
+                var psNonProjectTabRe = /^(settings|general|appearance|shortcuts|models|give feedback|feedback|projects|project settings|account|billing|customizations|remote control|client settings|profile|close|×|✕|x)$/i;
+
                 function maybeAutoSelectTouchedProject(nav, body) {
-                    if (psAutoClickedProject || !lastTouchedProjectName) return;
-                    if ((Date.now() - lastTouchedProjectAt) > 25000) return;
+                    if (psAutoClickedProject) return;
+                    var hasFreshTouched = Boolean(lastTouchedProjectName && (Date.now() - lastTouchedProjectAt) <= 25000);
+                    if (!hasFreshTouched && !psPreferFirstProject) return;
+
                     var bodyTxt = (body.innerText || body.textContent || '');
-                    if (/resources/i.test(bodyTxt) && /setup script/i.test(bodyTxt)) {
+                    if (hasFreshTouched && /resources/i.test(bodyTxt) && /setup script/i.test(bodyTxt)) {
                         psAutoClickedProject = true;
                         // Scroll active item in nav into view
                         try {
@@ -1825,16 +1831,45 @@ object WebBridgeScript {
                         } catch (e) {}
                         return;
                     }
-                    var items = nav.querySelectorAll('button, a, [role="tab"], [role="button"], li, div');
-                    var targetLower = lastTouchedProjectName.toLowerCase();
-                    for (var i = 0; i < items.length; i++) {
-                        var it = items[i];
-                        if (it.childElementCount > 3) continue;
-                        var itTxt = (it.innerText || it.textContent || '').trim().toLowerCase();
-                        if (itTxt === targetLower) {
+
+                    if (hasFreshTouched) {
+                        var items = nav.querySelectorAll('button, a, [role="tab"], [role="button"], li, div');
+                        var targetLower = lastTouchedProjectName.toLowerCase();
+                        for (var i = 0; i < items.length; i++) {
+                            var it = items[i];
+                            if (it.childElementCount > 3) continue;
+                            var itTxt = (it.innerText || it.textContent || '').trim().toLowerCase();
+                            if (itTxt === targetLower) {
+                                psAutoClickedProject = true;
+                                try { it.click(); } catch (e) {}
+                                try { it.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (e) {}
+                                setTimeout(function() {
+                                    try { it.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (e2) {}
+                                }, 140);
+                                return;
+                            }
+                        }
+                    }
+
+                    if (psPreferFirstProject) {
+                        var navBtns = nav.querySelectorAll('button, a, [role="tab"], [role="button"]');
+                        for (var j = 0; j < navBtns.length; j++) {
+                            var btn = navBtns[j];
+                            if (btn.getAttribute('data-ag-ps-nav-footer') === '1' || btn.getAttribute('data-ag-ps-close') === '1') continue;
+                            if (btn.closest && btn.closest('[data-ag-ps-nav-footer="1"]')) continue;
+                            if (btn.querySelector && btn.querySelector('img, picture, canvas')) continue;
+                            var bTxt = (btn.innerText || btn.textContent || '').trim().replace(/\s+/g, ' ');
+                            if (bTxt.length < 1 || bTxt.length > 48) continue;
+                            if (psNonProjectTabRe.test(bTxt)) continue;
+                            if (/@/.test(bTxt)) continue;
                             psAutoClickedProject = true;
-                            try { it.click(); } catch (e) {}
-                            try { it.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (e) {}
+                            try { btn.click(); } catch (e) {}
+                            try { btn.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (e) {}
+                            (function(selectedBtn) {
+                                setTimeout(function() {
+                                    try { selectedBtn.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (e2) {}
+                                }, 150);
+                            })(btn);
                             return;
                         }
                     }
@@ -2127,6 +2162,7 @@ object WebBridgeScript {
                     psModeActive = false;
                     psDesktopSeen = false;
                     psAutoClickedProject = false;
+                    psPreferFirstProject = false;
                     psClosingRequested = false;
                     psMissingTicks = 0;
                     if (psWatchInterval !== null) {
@@ -2192,9 +2228,9 @@ object WebBridgeScript {
                     activeZoomFactor = 1;
                     document.documentElement.classList.add('ag-ps-active');
 
-                    // Remove any injected mobile-settings Projects row cleanly before React transitions
+                    // Remove any injected mobile-settings rows cleanly before React transitions
                     try {
-                        var oldRows = document.querySelectorAll('[data-ag-ps-mobile-entry="1"]');
+                        var oldRows = document.querySelectorAll('[data-ag-ps-mobile-entry="1"], [data-ag-client-settings-entry="1"]');
                         for (var r = 0; r < oldRows.length; r++) oldRows[r].remove();
                     } catch (e) {}
 
@@ -2255,10 +2291,11 @@ object WebBridgeScript {
                     }, 180);
                 }
 
-                function triggerProjectSettingsEnter() {
+                function triggerProjectSettingsEnter(preferFirstProject) {
                     var now = Date.now();
                     if (now - lastPsTriggerAt < 500) return;
                     lastPsTriggerAt = now;
+                    psPreferFirstProject = Boolean(preferFirstProject);
                     showCurtain(1800);
                     setTimeout(enterProjectSettingsMode, 35);
                 }
@@ -2280,12 +2317,14 @@ object WebBridgeScript {
                     return false;
                 }
 
-                // Also inject a native-styled "Projects" entry row inside the Mobile Settings Sheet
-                // so users can reach Project Settings even from the top-right gear icon (or as a fallback).
+                // Also inject native-styled "Projects" & "Client Settings" entry rows inside the Mobile Settings Sheet
+                // so users can reach Project Settings and the native Android Control Center naturally.
                 function injectProjectsRowIntoMobileSettings() {
                     try {
                         if (psModeActive) return;
-                        if (document.querySelector('[data-ag-ps-mobile-entry="1"]')) return;
+                        var hasProjectsEntry = Boolean(document.querySelector('[data-ag-ps-mobile-entry="1"]'));
+                        var hasClientEntry = Boolean(document.querySelector('[data-ag-client-settings-entry="1"]'));
+                        if (hasProjectsEntry && hasClientEntry) return;
                         var dialogs = getVisibleDialogs();
                         for (var i = 0; i < dialogs.length; i++) {
                             var dlg = dialogs[i];
@@ -2297,7 +2336,7 @@ object WebBridgeScript {
                             var modelsRow = null;
                             for (var r = 0; r < rows.length; r++) {
                                 var cand = rows[r];
-                                if (cand.getAttribute('data-ag-ps-mobile-entry')) continue;
+                                if (cand.getAttribute('data-ag-ps-mobile-entry') || cand.getAttribute('data-ag-client-settings-entry')) continue;
                                 var ct = (cand.innerText || cand.textContent || '').trim().replace(/\s+/g, ' ');
                                 if (/^models(\s*[>›])?$/i.test(ct)) {
                                     var cr = cand.getBoundingClientRect();
@@ -2316,26 +2355,53 @@ object WebBridgeScript {
                                     rowEl = rowEl.parentElement;
                                 }
                             }
-                            if (!rowEl.parentElement || rowEl.parentElement.querySelector('[data-ag-ps-mobile-entry="1"]')) continue;
+                            if (!rowEl.parentElement) continue;
 
-                            var cloned = rowEl.cloneNode(true);
-                            cloned.setAttribute('data-ag-ps-mobile-entry', '1');
-                            if (cloned.id) cloned.removeAttribute('id');
-                            var walker = document.createTreeWalker(cloned, NodeFilter.SHOW_TEXT, null);
-                            var tn = walker.nextNode();
-                            while (tn) {
-                                if (/^models$/i.test((tn.nodeValue || '').trim())) {
-                                    tn.nodeValue = 'Projects';
-                                    break;
+                            var anchorAfterModels = rowEl.parentElement.querySelector('[data-ag-ps-mobile-entry="1"]');
+                            if (!anchorAfterModels) {
+                                var cloned = rowEl.cloneNode(true);
+                                cloned.setAttribute('data-ag-ps-mobile-entry', '1');
+                                if (cloned.id) cloned.removeAttribute('id');
+                                var walker = document.createTreeWalker(cloned, NodeFilter.SHOW_TEXT, null);
+                                var tn = walker.nextNode();
+                                while (tn) {
+                                    if (/^models$/i.test((tn.nodeValue || '').trim())) {
+                                        tn.nodeValue = 'Projects';
+                                        break;
+                                    }
+                                    tn = walker.nextNode();
                                 }
-                                tn = walker.nextNode();
+                                cloned.addEventListener('click', function(ev) {
+                                    ev.preventDefault();
+                                    ev.stopPropagation();
+                                    triggerProjectSettingsEnter(true);
+                                });
+                                rowEl.insertAdjacentElement('afterend', cloned);
+                                anchorAfterModels = cloned;
                             }
-                            cloned.addEventListener('click', function(ev) {
-                                ev.preventDefault();
-                                ev.stopPropagation();
-                                triggerProjectSettingsEnter();
-                            });
-                            rowEl.insertAdjacentElement('afterend', cloned);
+
+                            if (!rowEl.parentElement.querySelector('[data-ag-client-settings-entry="1"]') &&
+                                bridge && typeof bridge.openClientSettings === 'function') {
+                                var clientRow = rowEl.cloneNode(true);
+                                clientRow.setAttribute('data-ag-client-settings-entry', '1');
+                                if (clientRow.id) clientRow.removeAttribute('id');
+                                var cWalker = document.createTreeWalker(clientRow, NodeFilter.SHOW_TEXT, null);
+                                var ctn = cWalker.nextNode();
+                                while (ctn) {
+                                    if (/^models$/i.test((ctn.nodeValue || '').trim())) {
+                                        ctn.nodeValue = 'Client Settings';
+                                        break;
+                                    }
+                                    ctn = cWalker.nextNode();
+                                }
+                                // Keep the exact native '>' chevron and push the native sub-page smoothly over Settings (zero flash)
+                                clientRow.addEventListener('click', function(ev) {
+                                    ev.preventDefault();
+                                    ev.stopPropagation();
+                                    try { bridge.openClientSettings(); } catch (e) {}
+                                });
+                                anchorAfterModels.insertAdjacentElement('afterend', clientRow);
+                            }
                             return;
                         }
                     } catch (e) {}
@@ -2465,6 +2531,7 @@ object WebBridgeScript {
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="header-icon"],' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="composer-send"],' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="composer-icon"],' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="queued-icon"],' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="approval-chevron"],' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="sidebar-icon"],' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="dialog-close"] {' +
@@ -2491,6 +2558,7 @@ object WebBridgeScript {
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="header-icon"] > svg,' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="composer-icon"] > svg,' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="composer-send"] > svg,' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="queued-icon"] > svg,' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="dialog-close"] > svg {' +
                         '  margin: 0 !important;' +
                         '}' +
@@ -2729,6 +2797,7 @@ object WebBridgeScript {
                         'html[data-ag-touch-enabled="1"] [data-ag-injected="camera"]:not([data-ag-ctx-card="1"]),' +
                         'html[data-ag-touch-enabled="1"] [data-ag-files-hooked="1"]:not([data-ag-ctx-card="1"]),' +
                         'html[data-ag-touch-enabled="1"] [data-ag-ps-mobile-entry="1"],' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-client-settings-entry="1"],' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="menu-item"] {' +
                         '  min-height: 46px !important;' +
                         '  padding-top: 10px !important;' +
@@ -2766,6 +2835,45 @@ object WebBridgeScript {
                         '  background: transparent !important;' +
                         '  border: none !important;' +
                         '  pointer-events: auto !important;' +
+                        '}' +
+                        /* Queued Messages Card Action Icons (Send Now / Edit / Delete / Collapse) */
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="queued-icon"] {' +
+                        '  width: 34px !important;' +
+                        '  height: 34px !important;' +
+                        '  min-width: 34px !important;' +
+                        '  min-height: 34px !important;' +
+                        '  padding: 0 !important;' +
+                        '  border-radius: 9px !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="queued-icon"] svg {' +
+                        '  width: 19px !important;' +
+                        '  height: 19px !important;' +
+                        '  min-width: 19px !important;' +
+                        '  min-height: 19px !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="queued-icon"] mat-icon,' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="queued-icon"] .material-icons,' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="queued-icon"] [class*="material-symbols"],' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="queued-icon"] [class*="google-symbols"] {' +
+                        '  font-size: 19px !important;' +
+                        '  width: 19px !important;' +
+                        '  height: 19px !important;' +
+                        '  line-height: 19px !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="queued-icon"][data-ag-touch-slop="1"]::after {' +
+                        '  content: "" !important;' +
+                        '  position: absolute !important;' +
+                        '  inset: -4px !important;' +
+                        '  background: transparent !important;' +
+                        '  border: none !important;' +
+                        '  pointer-events: auto !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch-row="queued-actions"] {' +
+                        '  gap: 6px !important;' +
+                        '  align-items: center !important;' +
+                        '  flex-shrink: 0 !important;' +
                         '}';
                     (document.head || document.documentElement).appendChild(style);
                 }
@@ -2900,6 +3008,7 @@ object WebBridgeScript {
                     'header-icon': 1,
                     'composer-icon': 1,
                     'composer-send': 1,
+                    'queued-icon': 1,
                     'approval-chevron': 1,
                     'sidebar-icon': 1,
                     'dialog-close': 1
@@ -3255,6 +3364,63 @@ object WebBridgeScript {
                             }
                         }
 
+                        // 6. Queued Messages card (Send Now / Edit / Delete action icons & collapse chevron)
+                        var queuedCards = [];
+                        var queuedLabelRe = /^(queued\s+messages|排队消息|队列消息)$/i;
+                        var qCandidates = document.querySelectorAll('span, div, p, h2, h3, h4, button');
+                        for (var qi = 0; qi < qCandidates.length; qi++) {
+                            var qEl = qCandidates[qi];
+                            if (qEl.childElementCount > 1) continue;
+                            if (qEl.closest && qEl.closest('code, pre, article, blockquote, textarea, [role="dialog"]')) continue;
+                            var qTxt = (qEl.textContent || '').trim().replace(/\s+/g, ' ');
+                            if (qTxt.length < 4 || qTxt.length > 24 || !queuedLabelRe.test(qTxt)) continue;
+                            if (!isElVisible(qEl) || isInsideProjectSettings(qEl)) continue;
+
+                            var qAnc = qEl.parentElement;
+                            var bestCard = null;
+                            for (var qd = 0; qd < 5 && qAnc && qAnc !== document.body; qd++) {
+                                if (qAnc.querySelector && qAnc.querySelector('textarea, [contenteditable="true"]')) break;
+                                var qr = qAnc.getBoundingClientRect();
+                                if (qr.width >= vw * 0.55 && qr.height >= 44 && qr.height <= 460) {
+                                    var btnCount = qAnc.querySelectorAll('button, [role="button"]').length;
+                                    if (btnCount >= 2) {
+                                        bestCard = qAnc;
+                                    }
+                                }
+                                qAnc = qAnc.parentElement;
+                            }
+                            if (bestCard && queuedCards.indexOf(bestCard) === -1) {
+                                queuedCards.push(bestCard);
+                            }
+                        }
+
+                        for (var qc = 0; qc < queuedCards.length; qc++) {
+                            var qCard = queuedCards[qc];
+                            var qBtns = qCard.querySelectorAll('button, [role="button"]');
+                            var qActionRows = [];
+                            for (var qbIdx = 0; qbIdx < qBtns.length; qbIdx++) {
+                                var qb = qBtns[qbIdx];
+                                if (!isElVisible(qb) || isFormToggle(qb) || isAvatarOrProfileButton(qb)) continue;
+                                if (qb.__agTouchGen === scanGen) continue;
+                                var qbr = qb.getBoundingClientRect();
+                                if (isIconOnlyButton(qb, qbr)) {
+                                    markTouch(qb, 'queued-icon', true);
+                                    var qPar = qb.parentElement;
+                                    for (var qrd = 0; qrd < 2 && qPar && qPar !== qCard; qrd++) {
+                                        if (qActionRows.indexOf(qPar) === -1) qActionRows.push(qPar);
+                                        qPar = qPar.parentElement;
+                                    }
+                                }
+                            }
+                            for (var qar = 0; qar < qActionRows.length; qar++) {
+                                var qRow = qActionRows[qar];
+                                var qRowRect = qRow.getBoundingClientRect();
+                                if (qRowRect.height <= 68 && qRow.querySelectorAll('[data-ag-touch="queued-icon"]').length >= 2) {
+                                    markRowSpacing(qRow, 'queued-actions', 68);
+                                }
+                            }
+                        }
+
                         // Reconcile: strip stale attributes from elements that left their previous role/view
                         var staleTouch = document.querySelectorAll('[data-ag-touch]');
                         for (var st = 0; st < staleTouch.length; st++) {
@@ -3398,8 +3564,13 @@ object WebBridgeScript {
                     window.addEventListener('hashchange', function() {
                         if (touchEnabled) triggerSettleBurst();
                     });
+                    var lastTouchResizeW = window.innerWidth || 0;
                     window.addEventListener('resize', function() {
-                        if (touchEnabled) scheduleTouchScan(120);
+                        var curW = window.innerWidth || 0;
+                        if (touchEnabled && Math.abs(curW - lastTouchResizeW) >= 2) {
+                            lastTouchResizeW = curW;
+                            scheduleTouchScan(120);
+                        }
                     });
                 } catch (e) {}
 
@@ -3514,6 +3685,244 @@ object WebBridgeScript {
                         if (typeof mq.addEventListener === 'function') {
                             mq.addEventListener('change', function() { scheduleThemeSync(120); });
                         }
+                    }
+                } catch (e) {}
+            })();
+
+            // 11. Subtle Mobile Reading Polish & Top-Bar Declutter:
+            //     - Softens <pre> code blocks with 12px radius & prevents accidental edge-back swipe
+            //       when scrolling wide code snippets or tables horizontally.
+            //     - Hides the redundant top-bar right-side "Send feedback" exclamation icon
+            //       (Settings -> Give Feedback remains completely intact).
+            //     - 100% non-invasive & Trusted-Types safe (zero innerHTML).
+            (function initMobileReadingPolish() {
+                try {
+                    if (!document.getElementById('ag-reading-polish-style')) {
+                        var style = document.createElement('style');
+                        style.id = 'ag-reading-polish-style';
+                        style.textContent =
+                            'body {' +
+                            '  -webkit-font-smoothing: antialiased;' +
+                            '  text-rendering: optimizeLegibility;' +
+                            '}' +
+                            'pre {' +
+                            '  border-radius: 12px !important;' +
+                            '  overscroll-behavior-x: contain;' +
+                            '  -webkit-overflow-scrolling: touch;' +
+                            '}' +
+                            'pre code {' +
+                            '  overscroll-behavior-x: contain;' +
+                            '}' +
+                            'table, [class*="overflow-x-auto"], [class*="overflow-x-scroll"] {' +
+                            '  overscroll-behavior-x: contain;' +
+                            '  -webkit-overflow-scrolling: touch;' +
+                            '}' +
+                            '[data-ag-hide-feedback="1"] {' +
+                            '  display: none !important;' +
+                            '}';
+                        (document.head || document.documentElement).appendChild(style);
+                    }
+
+                    var fbMetaRe = /\b(feedback|give feedback|send feedback|report\s+(?:a\s+)?(?:bug|issue|problem))\b|反馈/i;
+                    var fbLigatureRe = /^(feedback|announcement|sms_failed|chat_error|report)$/i;
+
+                    function rebalanceTopBarAfterFeedbackHide() {
+                        try {
+                            if (document.documentElement && document.documentElement.classList.contains('ag-ps-active')) return;
+                            if (!document.querySelector('[data-ag-hide-feedback="1"]')) return;
+                            var vw = (document.documentElement && document.documentElement.clientWidth) || window.innerWidth || 390;
+
+                            // 1. Locate top-right Avatar button
+                            var avatarEl = null;
+                            var allTop = document.querySelectorAll('button, [role="button"], a');
+                            for (var a = 0; a < allTop.length; a++) {
+                                var cand = allTop[a];
+                                if (cand.getAttribute('data-ag-hide-feedback') === '1') continue;
+                                if (cand.closest && cand.closest('[role="dialog"], [role="menu"], [role="listbox"], [data-ag-ps-dialog="1"]')) continue;
+                                var ar = cand.getBoundingClientRect();
+                                if (ar.width < 22 || ar.height < 22 || ar.width > 58 || ar.height > 58) continue;
+                                if (ar.top < -4 || ar.top > 76 || ar.bottom > 92 || ar.right < vw - 28) continue;
+                                if (cand.querySelector && cand.querySelector('img, picture, canvas')) {
+                                    avatarEl = cand;
+                                    break;
+                                }
+                                var aMeta = (cand.getAttribute('aria-label') || '') + ' ' + (cand.getAttribute('title') || '');
+                                if (/\b(account|profile|avatar|google account)\b|账号|头像/i.test(aMeta)) {
+                                    avatarEl = cand;
+                                    break;
+                                }
+                            }
+                            if (!avatarEl) {
+                                var topImgs = document.querySelectorAll('img');
+                                for (var im = 0; im < topImgs.length; im++) {
+                                    var img = topImgs[im];
+                                    if (img.closest && img.closest('[role="dialog"], [role="menu"], [data-ag-ps-dialog="1"]')) continue;
+                                    var ir = img.getBoundingClientRect();
+                                    if (ir.width >= 22 && ir.width <= 56 && ir.height >= 22 && ir.height <= 56 &&
+                                        ir.top >= -4 && ir.top <= 76 && ir.bottom <= 92 && ir.right >= vw - 28) {
+                                        avatarEl = img;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!avatarEl) return;
+
+                            // Step A: Shrink any fixed-width wrapper holding only Avatar + hidden Feedback icon
+                            var avCur = avatarEl.parentElement;
+                            for (var ad = 0; ad < 4 && avCur && avCur !== document.body; ad++) {
+                                var avTag = (avCur.tagName || '').toUpperCase();
+                                if (avTag === 'HEADER' || avTag === 'NAV' || avTag === 'MAIN') break;
+                                var avr = avCur.getBoundingClientRect();
+                                if (avr.height > 84 || avr.width > 160) break;
+                                if (avCur.querySelector('[data-ag-hide-feedback="1"]') && avr.width >= 68) {
+                                    var visBtns = 0;
+                                    var subBtns = avCur.querySelectorAll('button, [role="button"], a');
+                                    for (var sb = 0; sb < subBtns.length; sb++) {
+                                        if (subBtns[sb].getAttribute('data-ag-hide-feedback') !== '1' && subBtns[sb].getBoundingClientRect().width > 2) {
+                                            visBtns++;
+                                        }
+                                    }
+                                    if (visBtns <= 1) {
+                                        avCur.style.setProperty('width', 'auto', 'important');
+                                        avCur.style.setProperty('min-width', '0', 'important');
+                                    }
+                                }
+                                avCur = avCur.parentElement;
+                            }
+
+                            var avatarRect = avatarEl.getBoundingClientRect();
+
+                            // 2. Locate rightmost visible top-bar action button to the left of Avatar (e.g. Settings gear or Sidebar toggle)
+                            var prevBtn = null;
+                            var bestRight = -1;
+                            for (var b = 0; b < allTop.length; b++) {
+                                var btn = allTop[b];
+                                if (btn === avatarEl || btn.getAttribute('data-ag-hide-feedback') === '1') continue;
+                                if (btn.closest && btn.closest('[role="dialog"], [role="menu"], [role="listbox"], [data-ag-ps-dialog="1"]')) continue;
+                                var br = btn.getBoundingClientRect();
+                                if (br.width < 16 || br.height < 16 || br.width > 64 || br.height > 64) continue;
+                                if (br.top < -4 || br.top > 76 || br.bottom > 92) continue;
+                                if (br.left < vw * 0.35 || br.right > avatarRect.left - 20) continue;
+                                if (br.right > bestRight) {
+                                    bestRight = br.right;
+                                    prevBtn = btn;
+                                }
+                            }
+                            if (!prevBtn) return;
+
+                            var currentGap = avatarRect.left - prevBtn.getBoundingClientRect().right;
+                            var targetGap = 10;
+                            var excess = Math.round(currentGap - targetGap);
+                            if (excess < 16 || excess > 96) return;
+
+                            // Step B: Collapse empty spacer sibling or reserved padding-right / margin-right / right offset
+                            var pCur = prevBtn;
+                            for (var pd = 0; pd < 7 && pCur && pCur !== document.body; pd++) {
+                                var pr = pCur.getBoundingClientRect();
+                                if (pr.height > 96) break;
+
+                                // Check immediate next empty spacer sibling
+                                var sib = pCur.nextElementSibling;
+                                if (sib && sib !== avatarEl && !(sib.contains && sib.contains(avatarEl))) {
+                                    var sr = sib.getBoundingClientRect();
+                                    var sibTxt = (sib.textContent || '').trim();
+                                    if (sr.width >= 20 && sr.width <= 120 && sr.height <= 96 && sibTxt.length === 0 &&
+                                        sib.querySelectorAll('button, [role="button"], a, img, svg').length === 0) {
+                                        var nextW = Math.max(0, Math.round(sr.width - excess));
+                                        if (nextW <= 6) {
+                                            sib.style.setProperty('display', 'none', 'important');
+                                        } else {
+                                            sib.style.setProperty('width', nextW + 'px', 'important');
+                                            sib.style.setProperty('min-width', '0', 'important');
+                                        }
+                                        if (avatarEl.getBoundingClientRect().left - prevBtn.getBoundingClientRect().right <= targetGap + 8) return;
+                                    }
+                                }
+
+                                var cs = window.getComputedStyle(pCur);
+                                if (cs) {
+                                    var padR = parseFloat(cs.paddingRight || '0') || 0;
+                                    if (padR >= excess + 6) {
+                                        var newPadR = Math.max(0, Math.round(padR - excess));
+                                        pCur.style.setProperty('padding-right', newPadR + 'px', 'important');
+                                        if (avatarEl.getBoundingClientRect().left - prevBtn.getBoundingClientRect().right <= targetGap + 8) return;
+                                    }
+
+                                    var marR = parseFloat(cs.marginRight || '0') || 0;
+                                    if (marR >= excess + 2) {
+                                        var newMarR = Math.max(0, Math.round(marR - excess));
+                                        pCur.style.setProperty('margin-right', newMarR + 'px', 'important');
+                                        if (avatarEl.getBoundingClientRect().left - prevBtn.getBoundingClientRect().right <= targetGap + 8) return;
+                                    }
+
+                                    if (cs.position === 'absolute' || cs.position === 'fixed') {
+                                        var rightOff = parseFloat(cs.right || '0');
+                                        if (!isNaN(rightOff) && rightOff >= excess + 2) {
+                                            var newRight = Math.max(0, Math.round(rightOff - excess));
+                                            pCur.style.setProperty('right', newRight + 'px', 'important');
+                                            if (avatarEl.getBoundingClientRect().left - prevBtn.getBoundingClientRect().right <= targetGap + 8) return;
+                                        }
+                                    }
+                                }
+                                pCur = pCur.parentElement;
+                            }
+                        } catch (e) {}
+                    }
+
+                    function hideTopBarFeedbackButtons() {
+                        try {
+                            var vw = (document.documentElement && document.documentElement.clientWidth) || window.innerWidth || 390;
+                            var btns = document.querySelectorAll('button, [role="button"], a');
+                            for (var i = 0; i < btns.length; i++) {
+                                var el = btns[i];
+                                if (el.getAttribute('data-ag-hide-feedback') === '1') continue;
+                                if (el.closest && el.closest('[role="dialog"], [role="menu"], [role="listbox"], [data-ag-ps-dialog="1"]')) continue;
+                                if (el.querySelector && el.querySelector('img, picture, canvas')) continue;
+                                var r = el.getBoundingClientRect();
+                                if (r.width <= 0 || r.height <= 0) continue;
+                                if (r.top < -4 || r.top > 76 || r.bottom > 92 || r.width > 58 || r.height > 58 || r.right < vw - 125) {
+                                    continue;
+                                }
+                                var meta = [
+                                    el.getAttribute('aria-label') || '',
+                                    el.getAttribute('title') || '',
+                                    el.getAttribute('data-testid') || ''
+                                ].join(' ');
+                                var rawTxt = (el.textContent || '').trim();
+                                if (fbMetaRe.test(meta) || fbLigatureRe.test(rawTxt)) {
+                                    el.setAttribute('data-ag-hide-feedback', '1');
+                                    var cur = el.parentElement;
+                                    for (var d = 0; d < 4 && cur && cur !== document.body; d++) {
+                                        var tag = (cur.tagName || '').toUpperCase();
+                                        if (tag === 'HEADER' || tag === 'NAV' || tag === 'MAIN') break;
+                                        var pr = cur.getBoundingClientRect();
+                                        if (pr.width > 68 || pr.height > 68) break;
+                                        if (cur.querySelectorAll('button, [role="button"], a, img, picture, canvas, input').length > 1) break;
+                                        cur.setAttribute('data-ag-hide-feedback', '1');
+                                        cur = cur.parentElement;
+                                    }
+                                }
+                            }
+                            rebalanceTopBarAfterFeedbackHide();
+                        } catch (e) {}
+                    }
+
+                    hideTopBarFeedbackButtons();
+                    setTimeout(hideTopBarFeedbackButtons, 250);
+                    setTimeout(hideTopBarFeedbackButtons, 900);
+
+                    if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+                        var fbTimer = null;
+                        new MutationObserver(function() {
+                            if (fbTimer !== null) return;
+                            fbTimer = setTimeout(function() {
+                                fbTimer = null;
+                                hideTopBarFeedbackButtons();
+                            }, 120);
+                        }).observe(document.documentElement, {
+                            childList: true,
+                            subtree: true
+                        });
                     }
                 } catch (e) {}
             })();

@@ -7,7 +7,6 @@ import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.Dialog
 import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Context
@@ -17,7 +16,6 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -27,24 +25,24 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
-import android.text.InputType
 import android.util.Base64
 import android.view.*
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.webkit.*
-import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
@@ -52,6 +50,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.example.antigravity.ui.ClientOverlayCallbacks
+import com.example.antigravity.ui.ClientOverlayRoot
+import com.example.antigravity.ui.ClientUiState
+import com.example.antigravity.ui.ControlCenterPresentation
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -93,6 +95,9 @@ class MainActivity : ComponentActivity() {
 
     private var lastRootBackPressedAt = 0L
     private var lastImeBottomInset = 0
+
+    private var uiState by mutableStateOf(ClientUiState())
+    private var loadCompleteHideRunnable: Runnable? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val splashTimeoutRunnable = Runnable {
@@ -178,6 +183,9 @@ class MainActivity : ComponentActivity() {
         } else {
             Toast.makeText(this, "未开启通知权限，可在系统设置中随时打开", Toast.LENGTH_SHORT).show()
         }
+        uiState = uiState.copy(
+            keepAliveEnabled = isKeepAliveEnabled() && NotificationHelper.hasNotificationPermission(this)
+        )
     }
 
     private val photoPickerLauncher = registerForActivityResult(
@@ -277,6 +285,17 @@ class MainActivity : ComponentActivity() {
         val isDark = isDarkMode()
         val adaptiveBgColor = if (isDark) Color.parseColor("#0B0B0D") else Color.parseColor("#FFFFFF")
 
+        uiState = ClientUiState(
+            isDark = isDark,
+            isControlCenterVisible = false,
+            savedUrl = getSavedSessionUrl() ?: DEFAULT_TEMPLATE_URL,
+            defaultUrl = DEFAULT_TEMPLATE_URL,
+            versionLabel = getAppVersionLabel(),
+            keepAliveEnabled = isKeepAliveEnabled() && NotificationHelper.hasNotificationPermission(this),
+            smartNotifyEnabled = isSmartNotifyEnabled(),
+            touchComfortEnabled = isTouchComfortEnabled()
+        )
+
         rootContainer = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -295,11 +314,25 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(adaptiveBgColor)
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
-            // Hardware acceleration
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
         }
 
         rootContainer.addView(webView)
+
+        // Material 3 Compose overlay (top 2dp loading bar, clean offline error screen, bottom-sheet control center)
+        val overlayComposeView = ComposeView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                ClientOverlayRoot(
+                    state = uiState,
+                    callbacks = overlayCallbacks
+                )
+            }
+        }
+        rootContainer.addView(overlayComposeView)
 
         // Native smooth splash overlay on top of WebView to eliminate cold-start flash
         val overlay = createSplashOverlay(isDark, adaptiveBgColor)
@@ -308,14 +341,20 @@ class MainActivity : ComponentActivity() {
 
         setContentView(rootContainer)
 
-        // Respect status bar, display cutout, navigation bar, and soft keyboard / voice IME height
+        // Single-shot window insets padding (avoids per-frame Chromium WebView reflow backlog on IME open/close)
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
             val sysBars = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
             val bottomInset = maxOf(sysBars.bottom, ime.bottom)
-            view.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)
+            if (view.paddingLeft != sysBars.left ||
+                view.paddingTop != sysBars.top ||
+                view.paddingRight != sysBars.right ||
+                view.paddingBottom != bottomInset
+            ) {
+                view.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)
+            }
             if (ime.bottom > 0 && ime.bottom != lastImeBottomInset) {
                 webView.evaluateJavascript("window.__agOnImeShown && window.__agOnImeShown();", null)
             }
@@ -352,11 +391,17 @@ class MainActivity : ComponentActivity() {
                 webView.loadUrl(savedUrl)
             } else {
                 dismissSplashOverlay(immediate = true)
-                showSessionConfigDialog(isFirstLaunch = true)
+                openControlCenter(isFirstLaunch = true, expandAdvanced = true)
             }
         }
 
         handleLaunchIntent(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        uiState = uiState.copy(isDark = syncedIsDark ?: isDarkMode())
+        applyImmersiveFullScreen()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -482,11 +527,11 @@ class MainActivity : ComponentActivity() {
 
     private fun createSplashOverlay(isDark: Boolean, bgColor: Int): FrameLayout {
         val density = resources.displayMetrics.density
-        val titleColor = if (isDark) Color.parseColor("#F8FAFC") else Color.parseColor("#0F172A")
-        val subtitleColor = if (isDark) Color.parseColor("#94A3B8") else Color.parseColor("#64748B")
-        val iconCardColor = if (isDark) Color.parseColor("#1E293B") else Color.parseColor("#FFFFFF")
-        val iconBorderColor = if (isDark) Color.parseColor("#334155") else Color.parseColor("#E2E8F0")
-        val dotColor = if (isDark) Color.parseColor("#60A5FA") else Color.parseColor("#3B82F6")
+        val titleColor = if (isDark) Color.parseColor("#F1F3F5") else Color.parseColor("#1F1F1F")
+        val subtitleColor = if (isDark) Color.parseColor("#9AA0A6") else Color.parseColor("#5F6368")
+        val iconCardColor = if (isDark) Color.parseColor("#16171C") else Color.parseColor("#FFFFFF")
+        val iconBorderColor = if (isDark) Color.parseColor("#2A2D36") else Color.parseColor("#E7ECF3")
+        val dotColor = if (isDark) Color.parseColor("#8AB4F8") else Color.parseColor("#1A73E8")
 
         val overlay = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -494,6 +539,8 @@ class MainActivity : ComponentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             setBackgroundColor(bgColor)
+            clipChildren = false
+            clipToPadding = false
             isClickable = true
             isFocusable = true
         }
@@ -501,6 +548,9 @@ class MainActivity : ComponentActivity() {
         val centerColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(16), dp(16), dp(16), dp(16))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -524,7 +574,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val iconView = ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher)
+            setImageResource(R.drawable.app_icon_512)
             scaleType = ImageView.ScaleType.CENTER_CROP
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -710,219 +760,148 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString(KEY_SESSION_URL, url.trim()).apply()
     }
 
-    private fun showSessionConfigDialog(isFirstLaunch: Boolean) {
-        val dialog = Dialog(this)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        dialog.setCancelable(!isFirstLaunch)
-
-        val context = this
-        val density = resources.displayMetrics.density
-
-        val scrollWrapper = ScrollView(context).apply {
-            isVerticalScrollBarEnabled = false
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-
-        // Root Dialog Card Container (Sleek Dark OLED Theme)
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(22), dp(22), dp(22))
-            val bg = GradientDrawable().apply {
-                setColor(Color.parseColor("#1E293B")) // Slate 800
-                cornerRadius = 16 * density
-                setStroke((1 * density).toInt(), Color.parseColor("#334155")) // Slate 700 border
+    private fun getAppVersionLabel(): String {
+        return try {
+            val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
             }
-            background = bg
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            val ver = pInfo.versionName?.takeIf { it.isNotBlank() } ?: "1.3.0"
+            if (ver.startsWith("v", ignoreCase = true)) ver else "v$ver"
+        } catch (_: Exception) {
+            "v1.3.0"
         }
+    }
 
-        // Title
-        val titleView = TextView(context).apply {
-            text = "Antigravity Session"
-            textSize = 20f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#F8FAFC"))
-        }
-        card.addView(titleView)
-
-        // Subtitle / Instruction
-        val subtitleView = TextView(context).apply {
-            text = "三指轻点屏幕随时打开此菜单（支持语音麦克风、文件下载与后台系统通知）"
-            textSize = 12.5f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, dp(6), 0, dp(14))
-            setLineSpacing(0f, 1.2f)
-        }
-        card.addView(subtitleView)
-
-        // URL Input Field
-        val inputEdit = EditText(context).apply {
-            hint = "https://antigravity.google.com/..."
-            setHintTextColor(Color.parseColor("#64748B"))
-            setTextColor(Color.parseColor("#F8FAFC"))
-            textSize = 14f
-            maxLines = 3
-            isSingleLine = false
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-
-            val inputBg = GradientDrawable().apply {
-                setColor(Color.parseColor("#0F172A")) // Slate 900
-                cornerRadius = 8 * density
-                setStroke((1 * density).toInt(), Color.parseColor("#334155"))
-            }
-            background = inputBg
-
-            val existing = getSavedSessionUrl() ?: ""
-            setText(existing)
-            if (existing.isNotEmpty()) {
-                setSelection(existing.length)
-            }
-        }
-        card.addView(inputEdit)
-
-        // Helper button: "Use Default Template"
-        val templateBtn = TextView(context).apply {
-            text = "使用默认地址: antigravity.google.com"
-            textSize = 12f
-            setTextColor(Color.parseColor("#60A5FA"))
-            setPadding(0, dp(8), 0, dp(12))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                inputEdit.setText(DEFAULT_TEMPLATE_URL)
-                inputEdit.setSelection(DEFAULT_TEMPLATE_URL.length)
-            }
-        }
-        card.addView(templateBtn)
-
-        // Notification & Keep-Alive Settings Box
-        val notifyBox = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0F172A"))
-                cornerRadius = 10 * density
-                setStroke((1 * density).toInt(), Color.parseColor("#334155"))
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(12)
-            }
-        }
-
-        val keepAliveRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2), 0, dp(6))
-        }
-        val keepAliveLabel = TextView(context).apply {
-            text = "🔔 后台保活与系统推送"
-            textSize = 13f
-            setTextColor(Color.parseColor("#E2E8F0"))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val keepAliveSwitch = Switch(context).apply {
-            isChecked = isKeepAliveEnabled() && NotificationHelper.hasNotificationPermission(context)
-            setOnCheckedChangeListener { _, checked ->
-                setKeepAliveEnabled(checked)
-            }
-        }
-        keepAliveRow.addView(keepAliveLabel)
-        keepAliveRow.addView(keepAliveSwitch)
-        notifyBox.addView(keepAliveRow)
-
-        val smartRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(2))
-        }
-        val smartLabel = TextView(context).apply {
-            text = "🧠 后台智能审批/状态兜底提醒"
-            textSize = 12.5f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val smartSwitch = Switch(context).apply {
-            isChecked = isSmartNotifyEnabled()
-            setOnCheckedChangeListener { _, checked ->
-                setSmartNotifyEnabled(checked)
-            }
-        }
-        smartRow.addView(smartLabel)
-        smartRow.addView(smartSwitch)
-        notifyBox.addView(smartRow)
-
-        val touchComfortRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, dp(2))
-        }
-        val touchComfortLabel = TextView(context).apply {
-            text = "👆 移动端易触控优化（均衡放大图标/按钮）"
-            textSize = 12.5f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val touchComfortSwitch = Switch(context).apply {
-            isChecked = isTouchComfortEnabled()
-            setOnCheckedChangeListener { _, checked ->
-                setTouchComfortEnabled(checked)
-            }
-        }
-        touchComfortRow.addView(touchComfortLabel)
-        touchComfortRow.addView(touchComfortSwitch)
-        notifyBox.addView(touchComfortRow)
-        card.addView(notifyBox)
-
-        // Quick Tools Grid (2x2): Reload | Test Notification / Floating Banner Settings | Battery Optimization
-        fun makeChipButton(label: String, isLastInRow: Boolean = false, onClick: () -> Unit): TextView {
-            return TextView(context).apply {
-                text = label
-                textSize = 12.5f
-                gravity = Gravity.CENTER
-                setTextColor(Color.parseColor("#E2E8F0"))
-                setPadding(dp(8), dp(10), dp(8), dp(10))
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#0F172A"))
-                    cornerRadius = 8 * density
-                    setStroke((1 * density).toInt(), Color.parseColor("#334155"))
+    private fun performLightHaptic() {
+        try {
+            if (::rootContainer.isInitialized) {
+                val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    HapticFeedbackConstants.CLOCK_TICK
+                } else {
+                    HapticFeedbackConstants.VIRTUAL_KEY
                 }
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = if (isLastInRow) 0 else dp(8)
-                }
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { onClick() }
+                rootContainer.performHapticFeedback(constant)
             }
+        } catch (_: Exception) {}
+    }
+
+    private fun updateLoadingProgress(newProgress: Int) {
+        val clamped = newProgress.coerceIn(0, 100)
+        loadCompleteHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        loadCompleteHideRunnable = null
+
+        if (clamped < 100) {
+            uiState = uiState.copy(
+                isPageLoading = true,
+                loadProgress = (clamped / 100f).coerceAtLeast(0.08f)
+            )
+        } else {
+            uiState = uiState.copy(
+                isPageLoading = true,
+                loadProgress = 1f
+            )
+            val hideRunnable = Runnable {
+                uiState = uiState.copy(isPageLoading = false)
+            }
+            loadCompleteHideRunnable = hideRunnable
+            mainHandler.postDelayed(hideRunnable, 220L)
+        }
+    }
+
+    private fun openControlCenter(
+        isFirstLaunch: Boolean = false,
+        expandAdvanced: Boolean = false,
+        presentation: ControlCenterPresentation = ControlCenterPresentation.SHEET
+    ) {
+        if (!isFirstLaunch) {
+            performLightHaptic()
+        }
+        uiState = uiState.copy(
+            isDark = syncedIsDark ?: isDarkMode(),
+            isControlCenterVisible = true,
+            controlCenterPresentation = presentation,
+            isFirstLaunch = isFirstLaunch,
+            initialExpandAdvanced = expandAdvanced,
+            savedUrl = getSavedSessionUrl() ?: DEFAULT_TEMPLATE_URL,
+            versionLabel = getAppVersionLabel(),
+            keepAliveEnabled = isKeepAliveEnabled() && NotificationHelper.hasNotificationPermission(this),
+            smartNotifyEnabled = isSmartNotifyEnabled(),
+            touchComfortEnabled = isTouchComfortEnabled()
+        )
+    }
+
+    private fun dismissControlCenter() {
+        uiState = uiState.copy(
+            isControlCenterVisible = false,
+            isFirstLaunch = false,
+            initialExpandAdvanced = false
+        )
+        applyImmersiveFullScreen()
+    }
+
+    private val overlayCallbacks = object : ClientOverlayCallbacks {
+        override fun onDismissControlCenter() {
+            dismissControlCenter()
         }
 
-        val quickRow1 = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(8)
-            }
-        }
-
-        val reloadChip = makeChipButton("🔄 刷新页面") {
-            dialog.dismiss()
+        override fun onReloadPage() {
+            dismissControlCenter()
+            uiState = uiState.copy(errorMessage = null, errorDetail = null)
             webView.reload()
+        }
+
+        override fun onSwitchAccount() {
+            dismissControlCenter()
+            uiState = uiState.copy(errorMessage = null, errorDetail = null)
+            val chooserUrl = "https://accounts.google.com/AccountChooser?continue=https://antigravity.google.com/"
+            saveSessionUrl(DEFAULT_TEMPLATE_URL)
+            currentWebUrl = chooserUrl
+            webView.loadUrl(chooserUrl)
+        }
+
+        override fun onToggleTouchComfort(enabled: Boolean) {
+            setTouchComfortEnabled(enabled)
+            uiState = uiState.copy(touchComfortEnabled = enabled)
+        }
+
+        override fun onToggleKeepAlive(enabled: Boolean) {
+            setKeepAliveEnabled(enabled)
+            uiState = uiState.copy(
+                keepAliveEnabled = enabled && NotificationHelper.hasNotificationPermission(this@MainActivity)
+            )
+        }
+
+        override fun onToggleSmartNotify(enabled: Boolean) {
+            setSmartNotifyEnabled(enabled)
+            uiState = uiState.copy(smartNotifyEnabled = enabled)
+        }
+
+        override fun onConnectUrl(url: String) {
+            var target = url.trim()
+            if (target.isEmpty()) {
+                target = DEFAULT_TEMPLATE_URL
+            } else if (!target.startsWith("http://") && !target.startsWith("https://")) {
+                target = "https://$target"
+            }
+            saveSessionUrl(target)
+            currentWebUrl = target
+            uiState = uiState.copy(
+                savedUrl = target,
+                errorMessage = null,
+                errorDetail = null,
+                isControlCenterVisible = false,
+                isFirstLaunch = false,
+                initialExpandAdvanced = false
+            )
+            webView.loadUrl(target)
             applyImmersiveFullScreen()
         }
-        val testNotifyChip = makeChipButton("🧪 测试悬浮通知", isLastInRow = true) {
-            if (!NotificationHelper.hasNotificationPermission(context)) {
+
+        override fun onTestNotification() {
+            if (!NotificationHelper.hasNotificationPermission(this@MainActivity)) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } else {
@@ -930,169 +909,63 @@ class MainActivity : ComponentActivity() {
                 }
             } else {
                 val sent = NotificationHelper.showAlertNotification(
-                    context = context,
+                    context = this@MainActivity,
                     rawTitle = "Antigravity 任务已完成",
-                    rawBody = "这是一条悬浮提醒测试：若仅出现在下拉栏，请点下方「悬浮通知设置」开启允许悬浮通知。",
+                    rawBody = "这是一条悬浮提醒测试：若仅出现在下拉栏，请点「悬浮设置」开启允许悬浮通知。",
                     tag = "ag_test_alert",
                     bypassDedup = true
                 )
                 Toast.makeText(
-                    context,
-                    if (sent) "已发送测试通知（如未顶部弹窗，请点「悬浮通知设置」开启）" else "通知发送失败，请检查系统通知权限",
+                    this@MainActivity,
+                    if (sent) "已发送测试通知（如未顶部弹窗，请点「悬浮设置」开启）" else "通知发送失败，请检查系统通知权限",
                     Toast.LENGTH_LONG
                 ).show()
             }
         }
-        quickRow1.addView(reloadChip)
-        quickRow1.addView(testNotifyChip)
-        card.addView(quickRow1)
 
-        val quickRow2 = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(12)
-            }
-        }
-
-        val floatingNotifyChip = makeChipButton("📢 悬浮通知设置") {
-            if (NotificationHelper.openAlertChannelSettings(context)) {
-                Toast.makeText(context, "请开启「悬浮通知 / 横幅通知」与锁屏显示", Toast.LENGTH_LONG).show()
+        override fun onOpenFloatingNotifySettings() {
+            if (NotificationHelper.openAlertChannelSettings(this@MainActivity)) {
+                Toast.makeText(this@MainActivity, "请开启「悬浮通知 / 横幅通知」与锁屏显示", Toast.LENGTH_LONG).show()
             } else {
                 openAppNotificationSettings()
             }
         }
-        val batteryChip = makeChipButton("⚡ 电池优化设置", isLastInRow = true) {
+
+        override fun onOpenBatterySettings() {
             openBatteryOptimizationSettings()
         }
-        quickRow2.addView(floatingNotifyChip)
-        quickRow2.addView(batteryChip)
-        card.addView(quickRow2)
 
-        // Account Switch & Reset Actions
-        val accountActions = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(14))
-        }
-
-        val switchAccountBtn = TextView(context).apply {
-            text = "🔄 切换谷歌账号 (Switch Google Account)"
-            textSize = 13f
-            setTextColor(Color.parseColor("#38BDF8"))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            val btnBg = GradientDrawable().apply {
-                setColor(Color.parseColor("#0F172A"))
-                cornerRadius = 8 * density
-                setStroke((1 * density).toInt(), Color.parseColor("#0284C7"))
-            }
-            background = btnBg
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                dialog.dismiss()
-                val chooserUrl = "https://accounts.google.com/AccountChooser?continue=https://antigravity.google.com/"
+        override fun onClearSessionAndRelogin() {
+            dismissControlCenter()
+            uiState = uiState.copy(errorMessage = null, errorDetail = null)
+            CookieManager.getInstance().removeAllCookies {
+                CookieManager.getInstance().flush()
                 saveSessionUrl(DEFAULT_TEMPLATE_URL)
-                webView.loadUrl(chooserUrl)
-                applyImmersiveFullScreen()
-            }
-        }
-        accountActions.addView(switchAccountBtn)
-
-        val clearSessionBtn = TextView(context).apply {
-            text = "🧹 清除登录凭证并退出 (Clear Session & Re-login)"
-            textSize = 12f
-            setTextColor(Color.parseColor("#F87171"))
-            setPadding(dp(4), dp(10), 0, dp(4))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                dialog.dismiss()
-                CookieManager.getInstance().removeAllCookies {
-                    CookieManager.getInstance().flush()
-                    saveSessionUrl(DEFAULT_TEMPLATE_URL)
-                    runOnUiThread {
-                        webView.clearCache(true)
-                        webView.loadUrl("https://accounts.google.com/AccountChooser?continue=https://antigravity.google.com/")
-                        applyImmersiveFullScreen()
-                    }
-                }
-            }
-        }
-        accountActions.addView(clearSessionBtn)
-
-        card.addView(accountActions)
-
-        // Action Buttons Row
-        val buttonRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-        }
-
-        if (!isFirstLaunch) {
-            val cancelBtn = Button(context).apply {
-                text = "Cancel"
-                setTextColor(Color.parseColor("#94A3B8"))
-                setBackgroundColor(Color.TRANSPARENT)
-                textSize = 14f
-                setOnClickListener {
-                    dialog.dismiss()
+                runOnUiThread {
+                    val chooserUrl = "https://accounts.google.com/AccountChooser?continue=https://antigravity.google.com/"
+                    currentWebUrl = chooserUrl
+                    webView.clearCache(true)
+                    webView.loadUrl(chooserUrl)
                     applyImmersiveFullScreen()
                 }
             }
-            buttonRow.addView(cancelBtn)
         }
 
-        val connectBtn = Button(context).apply {
-            text = "Connect & Launch"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            val btnBg = GradientDrawable().apply {
-                setColor(Color.parseColor("#2563EB")) // Primary Blue
-                cornerRadius = 8 * density
-            }
-            background = btnBg
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            setOnClickListener {
-                var url = inputEdit.text.toString().trim()
-                if (url.isEmpty()) {
-                    url = DEFAULT_TEMPLATE_URL
-                } else if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                    url = "https://$url"
-                }
-
-                saveSessionUrl(url)
-                currentWebUrl = url
-                webView.loadUrl(url)
-                dialog.dismiss()
-                applyImmersiveFullScreen()
-            }
-        }
-        buttonRow.addView(connectBtn)
-        card.addView(buttonRow)
-
-        scrollWrapper.addView(card)
-        dialog.setContentView(scrollWrapper)
-
-        dialog.setOnDismissListener {
-            applyImmersiveFullScreen()
-        }
-
-        if (isFirstLaunch) {
-            dialog.setOnCancelListener {
-                finish()
-            }
-        }
-
-        dialog.show()
-
-        dialog.window?.let { win ->
-            val displayMetrics = resources.displayMetrics
-            win.setLayout(
-                (displayMetrics.widthPixels * 0.90).toInt(),
-                ViewGroup.LayoutParams.WRAP_CONTENT
+        override fun onRetryFromError() {
+            val target = currentWebUrl.takeIf { it.isNotBlank() && !it.startsWith("about:") }
+                ?: getSavedSessionUrl()
+                ?: DEFAULT_TEMPLATE_URL
+            uiState = uiState.copy(
+                errorMessage = null,
+                errorDetail = null,
+                isPageLoading = true,
+                loadProgress = 0.12f
             )
+            webView.loadUrl(target)
+        }
+
+        override fun onOpenSettingsFromError() {
+            openControlCenter(isFirstLaunch = false, expandAdvanced = true)
         }
     }
 
@@ -1196,6 +1069,12 @@ class MainActivity : ComponentActivity() {
                 if (!url.isNullOrBlank()) {
                     currentWebUrl = url
                 }
+                uiState = uiState.copy(
+                    errorMessage = null,
+                    errorDetail = null,
+                    isPageLoading = true,
+                    loadProgress = 0.12f
+                )
                 if (isTrustedAntigravityUrl(url)) {
                     view?.evaluateJavascript(WebBridgeScript.NOTIFICATION_AND_DOWNLOAD_SHIM_JS, null)
                 }
@@ -1216,6 +1095,9 @@ class MainActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 dismissSplashOverlay()
+                if (uiState.errorMessage == null) {
+                    updateLoadingProgress(100)
+                }
 
                 if (!url.isNullOrBlank()) {
                     currentWebUrl = url
@@ -1294,9 +1176,33 @@ class MainActivity : ComponentActivity() {
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
+                    val errorCode = error?.errorCode ?: WebViewClient.ERROR_UNKNOWN
+                    val rawDesc = error?.description?.toString().orEmpty()
+                    // Ignore benign redirect/aborted navigation cancellations
+                    if (rawDesc.contains("ERR_ABORTED", ignoreCase = true)) {
+                        return
+                    }
                     dismissSplashOverlay()
-                    // Prompt user with config dialog if the remote URL could not be resolved or reached
-                    showSessionConfigDialog(isFirstLaunch = false)
+                    loadCompleteHideRunnable?.let { mainHandler.removeCallbacks(it) }
+                    loadCompleteHideRunnable = null
+
+                    val friendlyMessage = when (errorCode) {
+                        ERROR_HOST_LOOKUP -> "无法解析服务器地址，请检查 Wi-Fi / 移动网络或代理设置。"
+                        ERROR_CONNECT, ERROR_FAILED_SSL_HANDSHAKE -> "无法建立安全连接，请检查网络代理或稍后重试。"
+                        ERROR_TIMEOUT -> "连接服务器超时，请检查当前网络环境后重试。"
+                        ERROR_IO, ERROR_TOO_MANY_REQUESTS -> "网络传输异常，请稍后重试。"
+                        else -> "无法连接到 Antigravity 服务，请检查网络或代理设置后重试。"
+                    }
+                    val detailText = if (rawDesc.isNotBlank()) {
+                        "$rawDesc (code $errorCode)"
+                    } else {
+                        "Error code $errorCode"
+                    }
+                    uiState = uiState.copy(
+                        isPageLoading = false,
+                        errorMessage = friendlyMessage,
+                        errorDetail = detailText
+                    )
                 }
             }
 
@@ -1323,6 +1229,13 @@ class MainActivity : ComponentActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                super.onProgressChanged(view, newProgress)
+                if (uiState.errorMessage == null) {
+                    updateLoadingProgress(newProgress)
+                }
+            }
+
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
                 runOnUiThread {
@@ -1613,7 +1526,22 @@ class MainActivity : ComponentActivity() {
             syncedIsDark = isDarkBg
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
+                    uiState = uiState.copy(isDark = isDarkBg)
                     applyImmersiveFullScreen()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openClientSettings() {
+            if (!isTrustedAntigravityUrl(currentWebUrl)) return
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    openControlCenter(
+                        isFirstLaunch = false,
+                        expandAdvanced = false,
+                        presentation = ControlCenterPresentation.SUBPAGE
+                    )
                 }
             }
         }
@@ -1716,8 +1644,8 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
         if (ev != null && ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-            if (ev.pointerCount >= 3) {
-                showSessionConfigDialog(isFirstLaunch = false)
+            if (ev.pointerCount >= 3 && !uiState.isControlCenterVisible) {
+                openControlCenter(isFirstLaunch = false)
             }
         }
         return super.dispatchTouchEvent(ev)
@@ -1777,6 +1705,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(splashTimeoutRunnable)
+        loadCompleteHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        loadCompleteHideRunnable = null
         stopBackgroundStatusPolling()
         stopSplashAnimations()
         try {
@@ -1811,7 +1741,31 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    private fun handleDoubleBackToBackground() {
+        val now = System.currentTimeMillis()
+        if (now - lastRootBackPressedAt < 2000L) {
+            lastRootBackPressedAt = 0L
+            moveTaskToBack(true)
+        } else {
+            lastRootBackPressedAt = now
+            performLightHaptic()
+            Toast.makeText(this, "再返回一次退到后台", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun handleSmartBack() {
+        if (uiState.isControlCenterVisible) {
+            if (!uiState.isFirstLaunch) {
+                dismissControlCenter()
+            } else {
+                finish()
+            }
+            return
+        }
+        if (uiState.errorMessage != null) {
+            handleDoubleBackToBackground()
+            return
+        }
         webView.evaluateJavascript("window.__agHandleBack ? window.__agHandleBack() : 'none'") { rawResult ->
             val result = rawResult?.trim('"') ?: "none"
             when (result) {
@@ -1821,14 +1775,7 @@ class MainActivity : ComponentActivity() {
                 }
                 "at_root" -> {
                     // Already on Home / Sidebar root — never bounce back into a closed conversation via webView.goBack()
-                    val now = System.currentTimeMillis()
-                    if (now - lastRootBackPressedAt < 2000L) {
-                        lastRootBackPressedAt = 0L
-                        moveTaskToBack(true)
-                    } else {
-                        lastRootBackPressedAt = now
-                        Toast.makeText(this, "再返回一次退到后台", Toast.LENGTH_SHORT).show()
-                    }
+                    handleDoubleBackToBackground()
                 }
                 else -> {
                     if (canWebViewGoBackSafely()) {
@@ -1842,14 +1789,7 @@ class MainActivity : ComponentActivity() {
                         )
                     } else {
                         // Double-back protection so an accidental edge swipe never kicks you out of the app
-                        val now = System.currentTimeMillis()
-                        if (now - lastRootBackPressedAt < 2000L) {
-                            lastRootBackPressedAt = 0L
-                            moveTaskToBack(true)
-                        } else {
-                            lastRootBackPressedAt = now
-                            Toast.makeText(this, "再返回一次退到后台", Toast.LENGTH_SHORT).show()
-                        }
+                        handleDoubleBackToBackground()
                     }
                 }
             }
@@ -1858,7 +1798,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            showSessionConfigDialog(isFirstLaunch = false)
+            openControlCenter(isFirstLaunch = false)
             return true
         }
         return super.onKeyLongPress(keyCode, event)
@@ -1866,7 +1806,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_MENU) {
-            showSessionConfigDialog(isFirstLaunch = false)
+            openControlCenter(isFirstLaunch = false)
             return true
         }
         return super.onKeyDown(keyCode, event)
