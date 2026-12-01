@@ -1006,7 +1006,13 @@ class MainActivity : ComponentActivity() {
         val host = uri.host?.lowercase() ?: return false
         if (host == "localhost" || host == "127.0.0.1") return true
         if (scheme != "https") return false
-        if (host == "antigravity.google.com" || host == "antigravity.google" || host.endsWith(".google.com")) {
+        if (host == "antigravity.google.com" ||
+            host == "antigravity.google" ||
+            host.endsWith(".antigravity.google") ||
+            host.endsWith(".google.com") ||
+            host.endsWith(".googleusercontent.com") ||
+            host.endsWith(".goog")
+        ) {
             return true
         }
         val savedHost = try {
@@ -1019,7 +1025,20 @@ class MainActivity : ComponentActivity() {
 
     private fun syncBackgroundFlagToWebView(inBackground: Boolean) {
         try {
-            webView.evaluateJavascript("window.__agInBackground = $inBackground;", null)
+            webView.evaluateJavascript(
+                """
+                (function() {
+                    window.__agInBackground = $inBackground;
+                    try {
+                        var frames = document.querySelectorAll('iframe');
+                        for (var i = 0; i < frames.length; i++) {
+                            try { frames[i].contentWindow.postMessage({ __agCmd: 'setInBackground', inBackground: $inBackground }, '*'); } catch (e) {}
+                        }
+                    } catch (e) {}
+                })();
+                """.trimIndent(),
+                null
+            )
         } catch (_: Exception) {}
     }
 
@@ -1054,7 +1073,12 @@ class MainActivity : ComponentActivity() {
                 WebViewCompat.addDocumentStartJavaScript(
                     webView,
                     WebBridgeScript.DOCUMENT_START_PROJECT_SETTINGS_JS,
-                    setOf("https://antigravity.google.com")
+                    setOf("*")
+                )
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    WebBridgeScript.DOCUMENT_START_ALL_FRAMES_SHIM_JS,
+                    setOf("*")
                 )
             }
         } catch (_: Exception) {}

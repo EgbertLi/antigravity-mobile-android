@@ -10,6 +10,9 @@ object WebBridgeScript {
      */
     val DOCUMENT_START_PROJECT_SETTINGS_JS: String = """
         (function() {
+            var h = (window.location && window.location.hostname || '').toLowerCase();
+            if (!h || h === 'accounts.google.com' || h === 'myaccount.google.com' ||
+                h.indexOf('recaptcha') !== -1 || h.indexOf('gstatic.com') !== -1) return;
             if (window.__agDocStartHookInstalled) return;
             window.__agDocStartHookInstalled = true;
 
@@ -898,6 +901,22 @@ object WebBridgeScript {
                     var isPortalRootPath = /^(\/u\/\d+)?\/?$/.test(path);
                     var bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
                     var looksLikeSidebarRoot = /projects/i.test(bodyText) && (/customizations/i.test(bodyText) || /create project/i.test(bodyText) || /conversations/i.test(bodyText));
+
+                    // Delegate to visible same-origin child iframe (e.g. Remote Control workspace) before exiting to root
+                    try {
+                        var childFrames = document.querySelectorAll('iframe');
+                        for (var f = childFrames.length - 1; f >= 0; f--) {
+                            var fr = childFrames[f];
+                            if (!isVisible(fr)) continue;
+                            var fw = fr.contentWindow;
+                            if (fw && typeof fw.__agHandleBack === 'function') {
+                                var subRes = fw.__agHandleBack();
+                                if (subRes === 'closed_modal' || subRes === 'clicked_back' || subRes === 'clicked_top_left') {
+                                    return subRes;
+                                }
+                            }
+                        }
+                    } catch (e) {}
 
                     if (sidebarOpen || looksLikeSidebarRoot || (isPortalRootPath && !fallbackTopLeftBtn)) {
                         return 'at_root';
@@ -2784,8 +2803,6 @@ object WebBridgeScript {
                         '}' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="sidebar-row"] {' +
                         '  min-height: 44px !important;' +
-                        '  padding-top: 8px !important;' +
-                        '  padding-bottom: 8px !important;' +
                         '}' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="sidebar-row"]:active {' +
                         '  transform: none;' +
@@ -3132,7 +3149,7 @@ object WebBridgeScript {
                                     markTouch(el, 'composer-send', true);
                                 } else if (isIconOnlyButton(el, br2)) {
                                     markTouch(el, 'composer-icon', true);
-                                } else if (br2.height <= 56 && br2.width <= 260) {
+                                } else if (br2.height <= (el.getAttribute('data-ag-touch') === 'composer-chip' ? 70 : 56) && br2.width <= 260) {
                                     markTouch(el, 'composer-chip', true);
                                 }
 
@@ -3159,7 +3176,22 @@ object WebBridgeScript {
                             }
                         }
 
-                        // 2. Top Header Bar icons & pills (strictly skipping Avatar)
+                        // 2. Top Header Bar icons & pills (strictly skipping Avatar & scrollable list content)
+                        function isInsideVerticalScroller(el) {
+                            try {
+                                var p = el && el.parentElement;
+                                while (p && p !== document.body && p !== document.documentElement) {
+                                    var tag = (p.tagName || '').toUpperCase();
+                                    if (tag === 'HEADER') return false;
+                                    var cs = window.getComputedStyle(p);
+                                    if (cs && (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 8) {
+                                        return true;
+                                    }
+                                    p = p.parentElement;
+                                }
+                            } catch (e) {}
+                            return false;
+                        }
                         var feedbackHeaderRe = /\b(feedback|give feedback|send feedback|report)\b|反馈/i;
                         var topCandidates = document.querySelectorAll('button, [role="button"], a');
                         var headerRows = [];
@@ -3168,8 +3200,12 @@ object WebBridgeScript {
                             if (!isElVisible(tel) || isFormToggle(tel) || isInsideProjectSettings(tel) || isAvatarOrProfileButton(tel)) continue;
                             if (tel.__agTouchGen === scanGen) continue;
                             if (tel.closest && tel.closest('[role="menu"], [role="listbox"]')) continue;
+                            if (isInsideVerticalScroller(tel)) continue;
                             var tr = tel.getBoundingClientRect();
-                            if (tr.top < -4 || tr.top > 76 || tr.bottom > 92 || tr.height > 64) continue;
+                            var inHeaderTag = Boolean(tel.closest && tel.closest('header'));
+                            var maxTop = inHeaderTag ? 76 : 52;
+                            var maxBottom = inHeaderTag ? 92 : 70;
+                            if (tr.top < -4 || tr.top > maxTop || tr.bottom > maxBottom || tr.height > 66) continue;
 
                             var matchedHeader = false;
                             if (isIconOnlyButton(tel, tr)) {
@@ -3198,7 +3234,7 @@ object WebBridgeScript {
                                         }
                                     }
                                 }
-                            } else if (tr.height <= 52 && tr.width >= 36 && tr.width <= 220) {
+                            } else if (tr.height <= (tel.getAttribute('data-ag-touch') === 'header-pill' ? 66 : 52) && tr.width >= 36 && tr.width <= 220) {
                                 markTouch(tel, 'header-pill', true);
                                 matchedHeader = true;
                             }
@@ -3306,7 +3342,7 @@ object WebBridgeScript {
                                 if (sel.closest && sel.closest('[role="dialog"], [role="menu"], [role="listbox"]')) continue;
 
                                 var ser = sel.getBoundingClientRect();
-                                var maxRowH = sel.getAttribute('data-ag-touch') === 'sidebar-row' ? 68 : 48;
+                                var maxRowH = sel.getAttribute('data-ag-touch') === 'sidebar-row' ? 120 : 48;
                                 if (isIconOnlyButton(sel, ser)) {
                                     markTouch(sel, 'sidebar-icon', true);
                                 } else if (ser.width >= 130 && ser.height >= 22 && ser.height <= maxRowH && sel.childElementCount <= 8) {
@@ -3476,7 +3512,7 @@ object WebBridgeScript {
                     if (curHref !== lastKnownHref) {
                         lastKnownHref = curHref;
                         triggerSettleBurst();
-                    } else {
+                    } else if (!document.documentElement || document.documentElement.getAttribute('data-ag-touch-enabled') !== '1') {
                         scanAndTagTouchTargets();
                     }
                 }
@@ -3495,7 +3531,27 @@ object WebBridgeScript {
                         }
                         clearTouchTags();
                     }
+                    try {
+                        var subFrames = document.querySelectorAll('iframe');
+                        for (var sf = 0; sf < subFrames.length; sf++) {
+                            try {
+                                subFrames[sf].contentWindow.postMessage({ __agCmd: 'setTouchComfort', enabled: touchEnabled }, '*');
+                            } catch (e2) {}
+                        }
+                    } catch (e) {}
                 };
+
+                try {
+                    window.addEventListener('message', function(ev) {
+                        var d = ev && ev.data;
+                        if (!d || typeof d !== 'object') return;
+                        if (d.__agCmd === 'setTouchComfort') {
+                            window.__agSetTouchComfort(Boolean(d.enabled));
+                        } else if (d.__agCmd === 'setInBackground') {
+                            window.__agInBackground = Boolean(d.inBackground);
+                        }
+                    });
+                } catch (e) {}
 
                 ensureTouchComfortStyle();
                 if (touchEnabled) {
@@ -3533,10 +3589,23 @@ object WebBridgeScript {
                     }
                 } catch (e) {}
 
+                var lastScrollTs = 0;
+                var touchStartX = 0;
+                var touchStartY = 0;
+                var touchMoved = false;
+
+                try {
+                    window.addEventListener('scroll', function() {
+                        lastScrollTs = Date.now();
+                    }, { capture: true, passive: true });
+                } catch (e) {}
+
                 try {
                     if (typeof MutationObserver !== 'undefined' && document.documentElement) {
                         new MutationObserver(function() {
-                            if (touchEnabled) scheduleTouchScan(100);
+                            if (!touchEnabled) return;
+                            var delay = (Date.now() - lastScrollTs < 250) ? 280 : 100;
+                            scheduleTouchScan(delay);
                         }).observe(document.documentElement, {
                             childList: true,
                             subtree: true
@@ -3552,11 +3621,30 @@ object WebBridgeScript {
                             setTimeout(function() { if (touchEnabled) scanAndTagTouchTargets(); }, 750);
                         }
                     }, true);
+                    document.addEventListener('touchstart', function(ev) {
+                        var t0 = ev && ev.touches && ev.touches[0];
+                        if (t0) {
+                            touchStartX = t0.clientX;
+                            touchStartY = t0.clientY;
+                            touchMoved = false;
+                        }
+                    }, { capture: true, passive: true });
+                    document.addEventListener('touchmove', function(ev) {
+                        if (touchMoved) return;
+                        var t0 = ev && ev.touches && ev.touches[0];
+                        if (t0 && (Math.abs(t0.clientX - touchStartX) >= 10 || Math.abs(t0.clientY - touchStartY) >= 10)) {
+                            touchMoved = true;
+                        }
+                    }, { capture: true, passive: true });
                     document.addEventListener('touchend', function() {
-                        if (touchEnabled) scheduleTouchScan(140);
-                    }, true);
+                        if (touchEnabled && !touchMoved && Date.now() - lastScrollTs >= 300) {
+                            scheduleTouchScan(140);
+                        }
+                    }, { capture: true, passive: true });
                     document.addEventListener('transitionend', function() {
-                        if (touchEnabled) scheduleTouchScan(80);
+                        if (touchEnabled && Date.now() - lastScrollTs >= 400) {
+                            scheduleTouchScan(80);
+                        }
                     }, true);
                     window.addEventListener('popstate', function() {
                         if (touchEnabled) triggerSettleBurst();
@@ -3588,6 +3676,7 @@ object WebBridgeScript {
             //     Samples the page's real top/body surface color and syncs Android status bar & navigation bar
             //     so there is zero blue-grey seam in pure-black dark mode or in-app theme switches.
             (function initThemeColorSync() {
+                if (window !== window.top) return;
                 if (!bridge || typeof bridge.syncThemeColor !== 'function') return;
                 var lastSyncedHex = '';
                 var themeTimer = null;
@@ -3697,7 +3786,8 @@ object WebBridgeScript {
             //     - 100% non-invasive & Trusted-Types safe (zero innerHTML).
             (function initMobileReadingPolish() {
                 try {
-                    if (!document.getElementById('ag-reading-polish-style')) {
+                    function ensureReadingPolishStyle() {
+                        if (document.getElementById('ag-reading-polish-style')) return;
                         var style = document.createElement('style');
                         style.id = 'ag-reading-polish-style';
                         style.textContent =
@@ -3722,17 +3812,52 @@ object WebBridgeScript {
                             '}';
                         (document.head || document.documentElement).appendChild(style);
                     }
+                    ensureReadingPolishStyle();
 
                     var fbMetaRe = /\b(feedback|give feedback|send feedback|report\s+(?:a\s+)?(?:bug|issue|problem))\b|反馈/i;
                     var fbLigatureRe = /^(feedback|announcement|sms_failed|chat_error|report)$/i;
+                    var isTopFrame = true;
+                    try { isTopFrame = (window === window.top); } catch (e) { isTopFrame = false; }
+                    var syncedAvatarLeft = 0;
+
+                    function broadcastTopBarAvatar(avatarLeft, feedbackHidden, targetWin) {
+                        if (!isTopFrame || !avatarLeft) return;
+                        var msg = {
+                            __agCmd: 'syncTopBarAvatar',
+                            avatarLeft: Math.round(avatarLeft),
+                            feedbackHidden: Boolean(feedbackHidden)
+                        };
+                        if (targetWin && typeof targetWin.postMessage === 'function') {
+                            try { targetWin.postMessage(msg, '*'); } catch (e) {}
+                            return;
+                        }
+                        try {
+                            var frames = document.querySelectorAll('iframe');
+                            for (var fi = 0; fi < frames.length; fi++) {
+                                try {
+                                    if (frames[fi].contentWindow) {
+                                        frames[fi].contentWindow.postMessage(msg, '*');
+                                    }
+                                } catch (e2) {}
+                            }
+                        } catch (e) {}
+                    }
+
+                    function requestTopBarAvatarFromTop() {
+                        if (isTopFrame) return;
+                        try {
+                            if (window.top && typeof window.top.postMessage === 'function') {
+                                window.top.postMessage({ __agCmd: 'requestTopBarAvatar' }, '*');
+                            }
+                        } catch (e) {}
+                    }
 
                     function rebalanceTopBarAfterFeedbackHide() {
                         try {
                             if (document.documentElement && document.documentElement.classList.contains('ag-ps-active')) return;
-                            if (!document.querySelector('[data-ag-hide-feedback="1"]')) return;
                             var vw = (document.documentElement && document.documentElement.clientWidth) || window.innerWidth || 390;
 
-                            // 1. Locate top-right Avatar button
+                            // 1. Locate top-right Avatar button in this frame (if present)
                             var avatarEl = null;
                             var allTop = document.querySelectorAll('button, [role="button"], a');
                             for (var a = 0; a < allTop.length; a++) {
@@ -3765,34 +3890,46 @@ object WebBridgeScript {
                                     }
                                 }
                             }
-                            if (!avatarEl) return;
 
-                            // Step A: Shrink any fixed-width wrapper holding only Avatar + hidden Feedback icon
-                            var avCur = avatarEl.parentElement;
-                            for (var ad = 0; ad < 4 && avCur && avCur !== document.body; ad++) {
-                                var avTag = (avCur.tagName || '').toUpperCase();
-                                if (avTag === 'HEADER' || avTag === 'NAV' || avTag === 'MAIN') break;
-                                var avr = avCur.getBoundingClientRect();
-                                if (avr.height > 84 || avr.width > 160) break;
-                                if (avCur.querySelector('[data-ag-hide-feedback="1"]') && avr.width >= 68) {
-                                    var visBtns = 0;
-                                    var subBtns = avCur.querySelectorAll('button, [role="button"], a');
-                                    for (var sb = 0; sb < subBtns.length; sb++) {
-                                        if (subBtns[sb].getAttribute('data-ag-hide-feedback') !== '1' && subBtns[sb].getBoundingClientRect().width > 2) {
-                                            visBtns++;
+                            if (avatarEl) {
+                                // Step A: Shrink any fixed-width wrapper holding only Avatar + hidden Feedback icon
+                                var avCur = avatarEl.parentElement;
+                                for (var ad = 0; ad < 4 && avCur && avCur !== document.body; ad++) {
+                                    var avTag = (avCur.tagName || '').toUpperCase();
+                                    if (avTag === 'HEADER' || avTag === 'NAV' || avTag === 'MAIN') break;
+                                    var avr = avCur.getBoundingClientRect();
+                                    if (avr.height > 84 || avr.width > 160) break;
+                                    if (avCur.querySelector('[data-ag-hide-feedback="1"]') && avr.width >= 68) {
+                                        var visBtns = 0;
+                                        var subBtns = avCur.querySelectorAll('button, [role="button"], a');
+                                        for (var sb = 0; sb < subBtns.length; sb++) {
+                                            if (subBtns[sb].getAttribute('data-ag-hide-feedback') !== '1' && subBtns[sb].getBoundingClientRect().width > 2) {
+                                                visBtns++;
+                                            }
+                                        }
+                                        if (visBtns <= 1) {
+                                            avCur.style.setProperty('width', 'auto', 'important');
+                                            avCur.style.setProperty('min-width', '0', 'important');
                                         }
                                     }
-                                    if (visBtns <= 1) {
-                                        avCur.style.setProperty('width', 'auto', 'important');
-                                        avCur.style.setProperty('min-width', '0', 'important');
-                                    }
+                                    avCur = avCur.parentElement;
                                 }
-                                avCur = avCur.parentElement;
+                                if (isTopFrame) {
+                                    var hasHiddenFb = Boolean(document.querySelector('[data-ag-hide-feedback="1"]'));
+                                    broadcastTopBarAvatar(avatarEl.getBoundingClientRect().left, hasHiddenFb, null);
+                                }
                             }
 
-                            var avatarRect = avatarEl.getBoundingClientRect();
+                            function getAvatarLeft() {
+                                if (avatarEl) return avatarEl.getBoundingClientRect().left;
+                                if (!isTopFrame && syncedAvatarLeft > vw * 0.55) return syncedAvatarLeft;
+                                return 0;
+                            }
 
-                            // 2. Locate rightmost visible top-bar action button to the left of Avatar (e.g. Settings gear or Sidebar toggle)
+                            var avatarLeft = getAvatarLeft();
+                            if (!avatarLeft) return;
+
+                            // 2. Locate rightmost visible top-bar action button to the left of Avatar (e.g. Refresh, Settings, or Sidebar toggle)
                             var prevBtn = null;
                             var bestRight = -1;
                             for (var b = 0; b < allTop.length; b++) {
@@ -3802,7 +3939,7 @@ object WebBridgeScript {
                                 var br = btn.getBoundingClientRect();
                                 if (br.width < 16 || br.height < 16 || br.width > 64 || br.height > 64) continue;
                                 if (br.top < -4 || br.top > 76 || br.bottom > 92) continue;
-                                if (br.left < vw * 0.35 || br.right > avatarRect.left - 20) continue;
+                                if (br.left < vw * 0.35 || br.right > avatarLeft - 8) continue;
                                 if (br.right > bestRight) {
                                     bestRight = br.right;
                                     prevBtn = btn;
@@ -3810,106 +3947,212 @@ object WebBridgeScript {
                             }
                             if (!prevBtn) return;
 
-                            var currentGap = avatarRect.left - prevBtn.getBoundingClientRect().right;
                             var targetGap = 10;
+                            var currentGap = avatarLeft - prevBtn.getBoundingClientRect().right;
                             var excess = Math.round(currentGap - targetGap);
-                            if (excess < 16 || excess > 96) return;
 
                             // Step B: Collapse empty spacer sibling or reserved padding-right / margin-right / right offset
-                            var pCur = prevBtn;
-                            for (var pd = 0; pd < 7 && pCur && pCur !== document.body; pd++) {
-                                var pr = pCur.getBoundingClientRect();
-                                if (pr.height > 96) break;
+                            if (excess >= 12 && excess <= 96) {
+                                var pCur = prevBtn;
+                                for (var pd = 0; pd < 7 && pCur && pCur !== document.body; pd++) {
+                                    var pr = pCur.getBoundingClientRect();
+                                    if (pr.height > 96) break;
 
-                                // Check immediate next empty spacer sibling
-                                var sib = pCur.nextElementSibling;
-                                if (sib && sib !== avatarEl && !(sib.contains && sib.contains(avatarEl))) {
-                                    var sr = sib.getBoundingClientRect();
-                                    var sibTxt = (sib.textContent || '').trim();
-                                    if (sr.width >= 20 && sr.width <= 120 && sr.height <= 96 && sibTxt.length === 0 &&
-                                        sib.querySelectorAll('button, [role="button"], a, img, svg').length === 0) {
-                                        var nextW = Math.max(0, Math.round(sr.width - excess));
-                                        if (nextW <= 6) {
-                                            sib.style.setProperty('display', 'none', 'important');
-                                        } else {
-                                            sib.style.setProperty('width', nextW + 'px', 'important');
-                                            sib.style.setProperty('min-width', '0', 'important');
+                                    var sib = pCur.nextElementSibling;
+                                    if (sib && (!avatarEl || (sib !== avatarEl && !(sib.contains && sib.contains(avatarEl))))) {
+                                        var sr = sib.getBoundingClientRect();
+                                        var sibTxt = (sib.textContent || '').trim();
+                                        var sibVisInteractive = 0;
+                                        var sibEls = sib.querySelectorAll('button, [role="button"], a, img, svg');
+                                        for (var si = 0; si < sibEls.length; si++) {
+                                            if (sibEls[si].getBoundingClientRect().width > 2 && sibEls[si].getBoundingClientRect().height > 2) {
+                                                sibVisInteractive++;
+                                            }
                                         }
-                                        if (avatarEl.getBoundingClientRect().left - prevBtn.getBoundingClientRect().right <= targetGap + 8) return;
-                                    }
-                                }
-
-                                var cs = window.getComputedStyle(pCur);
-                                if (cs) {
-                                    var padR = parseFloat(cs.paddingRight || '0') || 0;
-                                    if (padR >= excess + 6) {
-                                        var newPadR = Math.max(0, Math.round(padR - excess));
-                                        pCur.style.setProperty('padding-right', newPadR + 'px', 'important');
-                                        if (avatarEl.getBoundingClientRect().left - prevBtn.getBoundingClientRect().right <= targetGap + 8) return;
-                                    }
-
-                                    var marR = parseFloat(cs.marginRight || '0') || 0;
-                                    if (marR >= excess + 2) {
-                                        var newMarR = Math.max(0, Math.round(marR - excess));
-                                        pCur.style.setProperty('margin-right', newMarR + 'px', 'important');
-                                        if (avatarEl.getBoundingClientRect().left - prevBtn.getBoundingClientRect().right <= targetGap + 8) return;
-                                    }
-
-                                    if (cs.position === 'absolute' || cs.position === 'fixed') {
-                                        var rightOff = parseFloat(cs.right || '0');
-                                        if (!isNaN(rightOff) && rightOff >= excess + 2) {
-                                            var newRight = Math.max(0, Math.round(rightOff - excess));
-                                            pCur.style.setProperty('right', newRight + 'px', 'important');
-                                            if (avatarEl.getBoundingClientRect().left - prevBtn.getBoundingClientRect().right <= targetGap + 8) return;
+                                        if (sr.width >= 20 && sr.width <= 128 && sr.height <= 96 && sibTxt.length === 0 && sibVisInteractive === 0) {
+                                            var nextW = Math.max(0, Math.round(sr.width - excess));
+                                            if (nextW <= 6) {
+                                                sib.style.setProperty('display', 'none', 'important');
+                                            } else {
+                                                sib.style.setProperty('width', nextW + 'px', 'important');
+                                                sib.style.setProperty('min-width', '0', 'important');
+                                            }
+                                            if (getAvatarLeft() - prevBtn.getBoundingClientRect().right <= targetGap + 6) return;
                                         }
                                     }
+
+                                    var cs = window.getComputedStyle(pCur);
+                                    if (cs) {
+                                        var padR = parseFloat(cs.paddingRight || '0') || 0;
+                                        if (padR >= excess) {
+                                            var newPadR = Math.max(8, Math.round(padR - excess));
+                                            pCur.style.setProperty('padding-right', newPadR + 'px', 'important');
+                                            if (getAvatarLeft() - prevBtn.getBoundingClientRect().right <= targetGap + 6) return;
+                                        }
+
+                                        var marR = parseFloat(cs.marginRight || '0') || 0;
+                                        if (marR >= excess + 2) {
+                                            var newMarR = Math.max(0, Math.round(marR - excess));
+                                            pCur.style.setProperty('margin-right', newMarR + 'px', 'important');
+                                            if (getAvatarLeft() - prevBtn.getBoundingClientRect().right <= targetGap + 6) return;
+                                        }
+
+                                        if (cs.position === 'absolute' || cs.position === 'fixed') {
+                                            var rightOff = parseFloat(cs.right || '0');
+                                            if (!isNaN(rightOff) && rightOff >= excess + 2) {
+                                                var newRight = Math.max(0, Math.round(rightOff - excess));
+                                                pCur.style.setProperty('right', newRight + 'px', 'important');
+                                                if (getAvatarLeft() - prevBtn.getBoundingClientRect().right <= targetGap + 6) return;
+                                            }
+                                        }
+                                    }
+                                    pCur = pCur.parentElement;
                                 }
-                                pCur = pCur.parentElement;
+                            }
+
+                            // Step C: Idempotent right-side icon cluster alignment so spacing before Avatar matches sibling icon spacing
+                            var cluster = null;
+                            var cCur = prevBtn.parentElement;
+                            for (var cd = 0; cd < 5 && cCur && cCur !== document.body; cd++) {
+                                var cTag = (cCur.tagName || '').toUpperCase();
+                                if (cTag === 'HEADER' || cTag === 'NAV' || cTag === 'MAIN') break;
+                                if (avatarEl && cCur.contains && cCur.contains(avatarEl)) break;
+                                var cr = cCur.getBoundingClientRect();
+                                if (cr.height > 84 || cr.width > vw * 0.58) break;
+                                if (cr.left < vw * 0.35) break;
+                                var cBtns = cCur.querySelectorAll('button, [role="button"], a');
+                                var cVis = 0;
+                                for (var cb = 0; cb < cBtns.length; cb++) {
+                                    if (cBtns[cb].getAttribute('data-ag-hide-feedback') !== '1' && cBtns[cb].getBoundingClientRect().width > 2) {
+                                        cVis++;
+                                    }
+                                }
+                                if (cVis >= 2) {
+                                    cluster = cCur;
+                                }
+                                cCur = cCur.parentElement;
+                            }
+                            if (!cluster) {
+                                cluster = prevBtn;
+                            }
+                            if (cluster) {
+                                var prevShift = parseFloat(cluster.getAttribute('data-ag-hdr-shift') || '0') || 0;
+                                var liveGap = getAvatarLeft() - prevBtn.getBoundingClientRect().right;
+                                var unshiftedGap = liveGap + prevShift;
+                                var desiredShift = Math.round(unshiftedGap - targetGap);
+                                if (desiredShift < 6 || desiredShift > 84) {
+                                    desiredShift = 0;
+                                }
+                                if (Math.abs(desiredShift - prevShift) >= 2) {
+                                    if (desiredShift > 0) {
+                                        cluster.style.setProperty('transform', 'translateX(' + desiredShift + 'px)', 'important');
+                                        cluster.setAttribute('data-ag-hdr-shift', String(desiredShift));
+                                    } else {
+                                        cluster.style.removeProperty('transform');
+                                        cluster.removeAttribute('data-ag-hdr-shift');
+                                    }
+                                }
                             }
                         } catch (e) {}
                     }
 
+                    function forceHideFeedbackEl(el) {
+                        el.setAttribute('data-ag-hide-feedback', '1');
+                        el.style.setProperty('display', 'none', 'important');
+                        var cur = el.parentElement;
+                        for (var d = 0; d < 4 && cur && cur !== document.body; d++) {
+                            var tag = (cur.tagName || '').toUpperCase();
+                            if (tag === 'HEADER' || tag === 'NAV' || tag === 'MAIN') break;
+                            var pr = cur.getBoundingClientRect();
+                            if (pr.width > 68 || pr.height > 68) break;
+                            if (cur.querySelectorAll('button, [role="button"], a, img, picture, canvas, input').length > 1) break;
+                            cur.setAttribute('data-ag-hide-feedback', '1');
+                            cur.style.setProperty('display', 'none', 'important');
+                            cur = cur.parentElement;
+                        }
+                    }
+
                     function hideTopBarFeedbackButtons() {
                         try {
+                            ensureReadingPolishStyle();
                             var vw = (document.documentElement && document.documentElement.clientWidth) || window.innerWidth || 390;
                             var btns = document.querySelectorAll('button, [role="button"], a');
                             for (var i = 0; i < btns.length; i++) {
                                 var el = btns[i];
-                                if (el.getAttribute('data-ag-hide-feedback') === '1') continue;
+                                if (el.getAttribute('data-ag-hide-feedback') === '1') {
+                                    var csHid = window.getComputedStyle(el);
+                                    if (csHid && csHid.display !== 'none') {
+                                        forceHideFeedbackEl(el);
+                                    }
+                                    continue;
+                                }
                                 if (el.closest && el.closest('[role="dialog"], [role="menu"], [role="listbox"], [data-ag-ps-dialog="1"]')) continue;
                                 if (el.querySelector && el.querySelector('img, picture, canvas')) continue;
                                 var r = el.getBoundingClientRect();
                                 if (r.width <= 0 || r.height <= 0) continue;
-                                if (r.top < -4 || r.top > 76 || r.bottom > 92 || r.width > 58 || r.height > 58 || r.right < vw - 125) {
+                                if (r.top < -4 || r.top > 76 || r.bottom > 92 || r.width > 58 || r.height > 58 || r.right < vw - 145) {
                                     continue;
                                 }
-                                var meta = [
+                                var metaParts = [
                                     el.getAttribute('aria-label') || '',
                                     el.getAttribute('title') || '',
-                                    el.getAttribute('data-testid') || ''
-                                ].join(' ');
+                                    el.getAttribute('data-testid') || '',
+                                    el.getAttribute('data-tooltip') || '',
+                                    el.getAttribute('mattooltip') || ''
+                                ];
+                                if (el.querySelectorAll) {
+                                    var innerLabeled = el.querySelectorAll('[aria-label], [title], [data-testid]');
+                                    for (var il = 0; il < innerLabeled.length && il < 4; il++) {
+                                        metaParts.push(innerLabeled[il].getAttribute('aria-label') || '');
+                                        metaParts.push(innerLabeled[il].getAttribute('title') || '');
+                                        metaParts.push(innerLabeled[il].getAttribute('data-testid') || '');
+                                    }
+                                }
+                                var meta = metaParts.join(' ');
                                 var rawTxt = (el.textContent || '').trim();
                                 if (fbMetaRe.test(meta) || fbLigatureRe.test(rawTxt)) {
-                                    el.setAttribute('data-ag-hide-feedback', '1');
-                                    var cur = el.parentElement;
-                                    for (var d = 0; d < 4 && cur && cur !== document.body; d++) {
-                                        var tag = (cur.tagName || '').toUpperCase();
-                                        if (tag === 'HEADER' || tag === 'NAV' || tag === 'MAIN') break;
-                                        var pr = cur.getBoundingClientRect();
-                                        if (pr.width > 68 || pr.height > 68) break;
-                                        if (cur.querySelectorAll('button, [role="button"], a, img, picture, canvas, input').length > 1) break;
-                                        cur.setAttribute('data-ag-hide-feedback', '1');
-                                        cur = cur.parentElement;
-                                    }
+                                    forceHideFeedbackEl(el);
                                 }
                             }
                             rebalanceTopBarAfterFeedbackHide();
                         } catch (e) {}
                     }
 
+                    window.addEventListener('message', function(ev) {
+                        var d = ev && ev.data;
+                        if (!d || typeof d !== 'object') return;
+                        if (d.__agCmd === 'requestTopBarAvatar' && isTopFrame) {
+                            rebalanceTopBarAfterFeedbackHide();
+                            if (ev.source) {
+                                var hasHiddenFbNow = Boolean(document.querySelector('[data-ag-hide-feedback="1"]'));
+                                var topAv = document.querySelector('header img, [aria-label*="Account" i], [aria-label*="Profile" i], [aria-label*="Google Account" i]');
+                                if (topAv) {
+                                    var tar = topAv.getBoundingClientRect();
+                                    if (tar.width >= 20 && tar.right >= ((document.documentElement && document.documentElement.clientWidth) || window.innerWidth || 390) - 36) {
+                                        broadcastTopBarAvatar(tar.left, hasHiddenFbNow, ev.source);
+                                    }
+                                }
+                            }
+                        } else if (d.__agCmd === 'syncTopBarAvatar' && !isTopFrame) {
+                            if (d.feedbackHidden && typeof d.avatarLeft === 'number' && d.avatarLeft > 0) {
+                                syncedAvatarLeft = d.avatarLeft;
+                                rebalanceTopBarAfterFeedbackHide();
+                            }
+                        }
+                    });
+
                     hideTopBarFeedbackButtons();
-                    setTimeout(hideTopBarFeedbackButtons, 250);
-                    setTimeout(hideTopBarFeedbackButtons, 900);
+                    requestTopBarAvatarFromTop();
+                    setTimeout(function() { hideTopBarFeedbackButtons(); requestTopBarAvatarFromTop(); }, 250);
+                    setTimeout(function() { hideTopBarFeedbackButtons(); requestTopBarAvatarFromTop(); }, 900);
+                    setTimeout(function() { hideTopBarFeedbackButtons(); requestTopBarAvatarFromTop(); }, 1800);
+
+                    window.addEventListener('popstate', function() {
+                        setTimeout(function() { hideTopBarFeedbackButtons(); requestTopBarAvatarFromTop(); }, 120);
+                    });
+                    window.addEventListener('hashchange', function() {
+                        setTimeout(function() { hideTopBarFeedbackButtons(); requestTopBarAvatarFromTop(); }, 120);
+                    });
 
                     if (typeof MutationObserver !== 'undefined' && document.documentElement) {
                         var fbTimer = null;
@@ -3926,6 +4169,55 @@ object WebBridgeScript {
                     }
                 } catch (e) {}
             })();
+        })();
+    """.trimIndent()
+
+    /**
+     * All-frames document_start bootstrapper so Remote Control workspaces rendered inside
+     * nested <iframe>s or remote subdomains receive the exact same Touch Comfort, Add Context
+     * 3-card grid, Project Settings, and reading polish as Remote Conversations.
+     */
+    val DOCUMENT_START_ALL_FRAMES_SHIM_JS: String = """
+        (function() {
+            var h = (window.location && window.location.hostname || '').toLowerCase();
+            if (!h) return;
+            if (h === 'accounts.google.com' ||
+                h === 'myaccount.google.com' ||
+                h === 'ogs.google.com' ||
+                h === 'apis.google.com' ||
+                h.indexOf('recaptcha') !== -1 ||
+                h.indexOf('gstatic.com') !== -1 ||
+                h.indexOf('doubleclick.') !== -1 ||
+                h.indexOf('youtube.com') !== -1 ||
+                h.indexOf('youtu.be') !== -1) {
+                return;
+            }
+            var isTop = false;
+            try { isTop = (window === window.top); } catch (e) { isTop = false; }
+            if (isTop) {
+                var isTrustedTop = (
+                    h === 'localhost' ||
+                    h === '127.0.0.1' ||
+                    h === 'antigravity.google.com' ||
+                    h === 'antigravity.google' ||
+                    h.slice(-19) === '.antigravity.google' ||
+                    h.slice(-11) === '.google.com' ||
+                    h.slice(-22) === '.googleusercontent.com' ||
+                    h.slice(-5) === '.goog'
+                );
+                if (!isTrustedTop) return;
+            }
+            function bootAgShim() {
+                if (window.__agNativeBridgeInstalled) return;
+                if (!window.AntigravityNative) return;
+                $NOTIFICATION_AND_DOWNLOAD_SHIM_JS
+            }
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', bootAgShim, { once: true });
+                setTimeout(bootAgShim, 350);
+            } else {
+                bootAgShim();
+            }
         })();
     """.trimIndent()
 }

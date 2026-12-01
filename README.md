@@ -4,7 +4,7 @@
 **基于开源项目深度增强的 Google Antigravity 网页版 Android 客户端（非官方第三方开源版本）。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.3.0-1A73E8.svg)](https://github.com/EgbertLi/antigravity-mobile-android/releases)
+[![Release](https://img.shields.io/badge/Release-v1.3.1-1A73E8.svg)](https://github.com/EgbertLi/antigravity-mobile-android/releases)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 
@@ -16,7 +16,8 @@
 
 ## 🇨🇳 简体中文
 
-### ✨ 主要特性（v1.3.0）
+### ✨ 主要特性（v1.3.1）
+- **Remote Control 全量兼容（v1.3.1 新增）**：通过全 frame `document_start` 注入与跨 frame `postMessage` 状态同步，使 **Remote Control** 工作区完整享有与 Remote Conversations 一致的易触控放大、`Add Context` 三格上传卡片、侧滑返回、顶栏去冗余 `[!]` 气泡与跨 frame 右上角间距对齐，以及丝滑不跳动的主页列表滚动。
 - **全新现代品牌图标 & 无裁边开屏页**：采用钴蓝深靛渐变与纯白悬浮丝带 `A` 图标，严格居中对齐 Android `66dp` 安全显示区并配套极简状态栏通知图标；开屏呼吸动画完整无裁边。
 - **Material 3 双形态控制中心（平时 100% 隐藏）**：
   - **三指轻点**：任意页面随时唤出 Material 3 底部快捷抽屉（刷新页面、切换 Google 多账号、3 个核心功能开关、折叠式高级排障）；
@@ -52,7 +53,8 @@
 
 ## 🌐 English
 
-### ✨ Highlights (v1.3.0)
+### ✨ Highlights (v1.3.1)
+- **Full Remote Control Mode Compatibility (New in v1.3.1)**: Uses all-frames `document_start` script injection and cross-frame `postMessage` synchronization so **Remote Control** workspaces receive the exact same Touch Comfort sizing, 3-card `Add Context` upload grid, edge-swipe back navigation, self-healing feedback-icon hiding with cross-frame top-bar spacing balance, and jitter-free Home list scrolling.
 - **Modern App Icon & Polished Splash Screen**: Features a cobalt-to-indigo gradient icon with a frosted-white levitating ribbon `A` centered strictly inside Android's `66dp` adaptive safe zone, paired with a crisp monochrome status-bar notification icon (`ic_stat_antigravity`) and clip-free breathing splash animation.
 - **Dual-Mode Material 3 Control Center (100% Hidden Until Needed)**:
   - **3-Finger Tap**: Opens a refined Jetpack Compose Material 3 Bottom Sheet from anywhere (reload, switch Google accounts, 3 core toggles, and collapsible diagnostics/URL settings);
