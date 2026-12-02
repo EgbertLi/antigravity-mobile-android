@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
         const val KEY_SMART_NOTIFY_ENABLED = "smart_notify_enabled"
         const val KEY_TOUCH_COMFORT_ENABLED = "touch_comfort_enabled"
         private const val KEY_SESSION_URL = "session_target_url"
+        private const val KEY_USAGE_DASHBOARD_URL = "usage_dashboard_url"
         private const val KEY_NOTIFICATION_PROMPTED = "notification_prompted"
         private const val DEFAULT_TEMPLATE_URL = "https://antigravity.google.com"
         private const val SPLASH_FALLBACK_TIMEOUT_MS = 3500L
@@ -77,6 +78,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
+    private var usageDashboardWebView: WebView? = null
     private var splashOverlay: FrameLayout? = null
     private var splashAnimators: MutableList<Animator> = mutableListOf()
     private var splashDismissed = false
@@ -290,6 +292,7 @@ class MainActivity : ComponentActivity() {
             isControlCenterVisible = false,
             savedUrl = getSavedSessionUrl() ?: DEFAULT_TEMPLATE_URL,
             defaultUrl = DEFAULT_TEMPLATE_URL,
+            usageDashboardUrl = getSavedUsageDashboardUrl(),
             versionLabel = getAppVersionLabel(),
             keepAliveEnabled = isKeepAliveEnabled() && NotificationHelper.hasNotificationPermission(this),
             smartNotifyEnabled = isSmartNotifyEnabled(),
@@ -760,6 +763,64 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString(KEY_SESSION_URL, url.trim()).apply()
     }
 
+    private fun getSavedUsageDashboardUrl(): String {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_USAGE_DASHBOARD_URL, null)?.trim().orEmpty()
+    }
+
+    private fun saveUsageDashboardUrl(url: String) {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(KEY_USAGE_DASHBOARD_URL).apply()
+        } else {
+            prefs.edit().putString(KEY_USAGE_DASHBOARD_URL, trimmed).apply()
+        }
+    }
+
+    private fun normalizeUsageDashboardUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+    }
+
+    /**
+     * Strips sensitive query parameters (e.g. ?token=...) before saving to SharedPreferences
+     * so auth tokens are never persisted on disk; the server's HttpOnly/Secure cookie keeps
+     * subsequent opens authenticated seamlessly.
+     */
+    private fun sanitizeUsageDashboardUrlForStorage(url: String): String {
+        val normalized = normalizeUsageDashboardUrl(url)
+        if (normalized.isEmpty()) return ""
+        return try {
+            val uri = Uri.parse(normalized)
+            val paramNames = uri.queryParameterNames
+            if (paramNames.isNullOrEmpty()) return normalized
+
+            val sensitiveKeys = setOf("token", "key", "secret", "auth", "access_token")
+            val hasSensitive = paramNames.any { it.lowercase() in sensitiveKeys }
+            if (!hasSensitive) return normalized
+
+            val builder = uri.buildUpon().clearQuery()
+            for (name in paramNames) {
+                if (name.lowercase() !in sensitiveKeys) {
+                    for (value in uri.getQueryParameters(name)) {
+                        builder.appendQueryParameter(name, value)
+                    }
+                }
+            }
+            builder.build().toString()
+        } catch (_: Exception) {
+            normalized
+        }
+    }
+
     private fun getAppVersionLabel(): String {
         return try {
             val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -826,6 +887,7 @@ class MainActivity : ComponentActivity() {
             isFirstLaunch = isFirstLaunch,
             initialExpandAdvanced = expandAdvanced,
             savedUrl = getSavedSessionUrl() ?: DEFAULT_TEMPLATE_URL,
+            usageDashboardUrl = getSavedUsageDashboardUrl(),
             versionLabel = getAppVersionLabel(),
             keepAliveEnabled = isKeepAliveEnabled() && NotificationHelper.hasNotificationPermission(this),
             smartNotifyEnabled = isSmartNotifyEnabled(),
@@ -838,6 +900,32 @@ class MainActivity : ComponentActivity() {
             isControlCenterVisible = false,
             isFirstLaunch = false,
             initialExpandAdvanced = false
+        )
+        applyImmersiveFullScreen()
+    }
+
+    private fun openUsageDashboard(editUrlFirst: Boolean = false) {
+        val saved = getSavedUsageDashboardUrl()
+        val keepControlCenterBeneath =
+            uiState.isControlCenterVisible &&
+                uiState.controlCenterPresentation == ControlCenterPresentation.SUBPAGE
+        uiState = uiState.copy(
+            isDark = syncedIsDark ?: isDarkMode(),
+            isControlCenterVisible = keepControlCenterBeneath,
+            isFirstLaunch = false,
+            initialExpandAdvanced = false,
+            usageDashboardUrl = saved,
+            usageDashboardLaunchUrl = saved,
+            isUsageDashboardVisible = true,
+            isUsageDashboardEditingUrl = editUrlFirst || saved.isBlank()
+        )
+    }
+
+    private fun dismissUsageDashboard() {
+        uiState = uiState.copy(
+            isUsageDashboardVisible = false,
+            isUsageDashboardEditingUrl = false,
+            usageDashboardLaunchUrl = ""
         )
         applyImmersiveFullScreen()
     }
@@ -860,6 +948,62 @@ class MainActivity : ComponentActivity() {
             saveSessionUrl(DEFAULT_TEMPLATE_URL)
             currentWebUrl = chooserUrl
             webView.loadUrl(chooserUrl)
+        }
+
+        override fun onOpenUsageDashboard(editUrlFirst: Boolean) {
+            openUsageDashboard(editUrlFirst = editUrlFirst)
+        }
+
+        override fun onDismissUsageDashboard() {
+            dismissUsageDashboard()
+        }
+
+        override fun onSaveAndOpenUsageDashboard(url: String) {
+            val launchUrl = normalizeUsageDashboardUrl(url)
+            if (launchUrl.isEmpty()) {
+                Toast.makeText(this@MainActivity, "请输入有效的看板网址", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val sanitizedForStorage = sanitizeUsageDashboardUrlForStorage(launchUrl)
+            saveUsageDashboardUrl(sanitizedForStorage)
+            if (sanitizedForStorage != launchUrl) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "已保存基础地址，首次打开将自动完成免密 Cookie 鉴权",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            uiState = uiState.copy(
+                usageDashboardUrl = sanitizedForStorage,
+                usageDashboardLaunchUrl = launchUrl,
+                isUsageDashboardVisible = true,
+                isUsageDashboardEditingUrl = false
+            )
+        }
+
+        override fun onClearUsageDashboardUrl() {
+            saveUsageDashboardUrl("")
+            uiState = uiState.copy(
+                usageDashboardUrl = "",
+                usageDashboardLaunchUrl = "",
+                isUsageDashboardEditingUrl = true
+            )
+            Toast.makeText(this@MainActivity, "已清除看板网址配置", Toast.LENGTH_SHORT).show()
+        }
+
+        override fun onSetUsageDashboardEditing(editing: Boolean) {
+            uiState = uiState.copy(
+                isUsageDashboardEditingUrl = editing,
+                usageDashboardLaunchUrl = if (!editing && uiState.usageDashboardLaunchUrl.isBlank()) {
+                    uiState.usageDashboardUrl
+                } else {
+                    uiState.usageDashboardLaunchUrl
+                }
+            )
+        }
+
+        override fun onUsageWebViewChanged(webView: WebView?) {
+            usageDashboardWebView = webView
         }
 
         override fun onToggleTouchComfort(enabled: Boolean) {
@@ -1777,7 +1921,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun canUsageWebViewGoBackSafely(): Boolean {
+        val wv = usageDashboardWebView ?: return false
+        if (!wv.canGoBack()) return false
+        val list = wv.copyBackForwardList()
+        val prevIndex = list.currentIndex - 1
+        if (prevIndex < 0) return false
+        val prevUrl = list.getItemAtIndex(prevIndex)?.url.orEmpty()
+        if (prevUrl.isBlank() || prevUrl.startsWith("about:")) return false
+        if (prevUrl.contains("token=", ignoreCase = true)) return false
+        return true
+    }
+
     private fun handleSmartBack() {
+        if (uiState.isUsageDashboardVisible) {
+            if (uiState.isUsageDashboardEditingUrl) {
+                if (uiState.usageDashboardUrl.isNotBlank()) {
+                    uiState = uiState.copy(isUsageDashboardEditingUrl = false)
+                } else {
+                    dismissUsageDashboard()
+                }
+                return
+            }
+            if (canUsageWebViewGoBackSafely()) {
+                usageDashboardWebView?.goBack()
+            } else {
+                dismissUsageDashboard()
+            }
+            return
+        }
         if (uiState.isControlCenterVisible) {
             if (!uiState.isFirstLaunch) {
                 dismissControlCenter()

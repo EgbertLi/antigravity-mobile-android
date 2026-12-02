@@ -3809,6 +3809,68 @@ object WebBridgeScript {
                             '}' +
                             '[data-ag-hide-feedback="1"] {' +
                             '  display: none !important;' +
+                            '}' +
+                            '[data-ag-file-toolbar-wrap="1"] {' +
+                            '  height: auto !important;' +
+                            '  min-height: 0 !important;' +
+                            '  max-height: none !important;' +
+                            '  overflow: visible !important;' +
+                            '}' +
+                            '[data-ag-file-toolbar="1"] {' +
+                            '  display: flex !important;' +
+                            '  flex-wrap: wrap !important;' +
+                            '  align-items: center !important;' +
+                            '  height: auto !important;' +
+                            '  min-height: 0 !important;' +
+                            '  max-height: none !important;' +
+                            '  padding-top: 6px !important;' +
+                            '  padding-bottom: 6px !important;' +
+                            '  row-gap: 6px !important;' +
+                            '  overflow: visible !important;' +
+                            '}' +
+                            '[data-ag-file-path="1"] {' +
+                            '  flex: 1 0 100% !important;' +
+                            '  width: 100% !important;' +
+                            '  max-width: 100% !important;' +
+                            '  min-width: 0 !important;' +
+                            '  height: auto !important;' +
+                            '  max-height: none !important;' +
+                            '  overflow: visible !important;' +
+                            '  flex-wrap: wrap !important;' +
+                            '  justify-content: flex-start !important;' +
+                            '  direction: ltr !important;' +
+                            '  text-align: left !important;' +
+                            '  -webkit-mask-image: none !important;' +
+                            '  mask-image: none !important;' +
+                            '  white-space: normal !important;' +
+                            '  word-break: break-all !important;' +
+                            '  overflow-wrap: anywhere !important;' +
+                            '  text-overflow: clip !important;' +
+                            '  line-height: 1.35 !important;' +
+                            '  padding-right: 4px !important;' +
+                            '}' +
+                            '[data-ag-file-path="1"] * {' +
+                            '  flex-wrap: wrap !important;' +
+                            '  justify-content: flex-start !important;' +
+                            '  direction: ltr !important;' +
+                            '  text-align: left !important;' +
+                            '  -webkit-mask-image: none !important;' +
+                            '  mask-image: none !important;' +
+                            '  white-space: normal !important;' +
+                            '  word-break: break-all !important;' +
+                            '  overflow-wrap: anywhere !important;' +
+                            '  text-overflow: clip !important;' +
+                            '  overflow: visible !important;' +
+                            '  max-width: 100% !important;' +
+                            '  height: auto !important;' +
+                            '  max-height: none !important;' +
+                            '}' +
+                            '[data-ag-file-actions="1"] {' +
+                            '  flex: 0 1 auto !important;' +
+                            '  width: auto !important;' +
+                            '  min-width: 0 !important;' +
+                            '  max-width: 100% !important;' +
+                            '  margin-left: 0 !important;' +
                             '}';
                         (document.head || document.documentElement).appendChild(style);
                     }
@@ -4115,6 +4177,745 @@ object WebBridgeScript {
                                 }
                             }
                             rebalanceTopBarAfterFeedbackHide();
+                            enhanceFilePreviewToolbar(vw);
+                            enhanceRemoteControlHostList(vw);
+                        } catch (e) {}
+                    }
+
+                    var polishShadowObserver = null;
+                    function observePolishShadowRoot(sr) {
+                        if (!sr || sr.__agPolishObserved || typeof MutationObserver === 'undefined') return;
+                        sr.__agPolishObserved = true;
+                        try {
+                            if (!polishShadowObserver) {
+                                var srTimer = null;
+                                polishShadowObserver = new MutationObserver(function() {
+                                    if (srTimer !== null) return;
+                                    srTimer = setTimeout(function() {
+                                        srTimer = null;
+                                        hideTopBarFeedbackButtons();
+                                    }, 120);
+                                });
+                            }
+                            polishShadowObserver.observe(sr, { childList: true, subtree: true });
+                        } catch (e) {}
+                    }
+
+                    function queryAllDeepForPolish(root, selector, out) {
+                        out = out || [];
+                        if (!root) return out;
+                        try {
+                            var list = root.querySelectorAll(selector);
+                            for (var i = 0; i < list.length; i++) {
+                                out.push(list[i]);
+                            }
+                            var all = root.querySelectorAll('*');
+                            for (var j = 0; j < all.length; j++) {
+                                if (all[j].shadowRoot) {
+                                    observePolishShadowRoot(all[j].shadowRoot);
+                                    queryAllDeepForPolish(all[j].shadowRoot, selector, out);
+                                }
+                            }
+                        } catch (e) {}
+                        return out;
+                    }
+
+                    function queryButtonsDeepForPolish(root, out) {
+                        return queryAllDeepForPolish(root, 'button, [role="button"]', out);
+                    }
+
+                    function getDeepText(node, chunks) {
+                        chunks = chunks || [];
+                        if (!node) return '';
+                        try {
+                            if (node.nodeType === 3) {
+                                var v = (node.nodeValue || '').trim();
+                                if (v) chunks.push(v);
+                                return chunks.join(' ');
+                            }
+                            if (node.nodeType === 1) {
+                                var tag = (node.tagName || '').toUpperCase();
+                                if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG') {
+                                    return chunks.join(' ');
+                                }
+                                if (node.shadowRoot) {
+                                    observePolishShadowRoot(node.shadowRoot);
+                                    getDeepText(node.shadowRoot, chunks);
+                                }
+                            }
+                            var kids = node.childNodes || [];
+                            for (var i = 0; i < kids.length; i++) {
+                                getDeepText(kids[i], chunks);
+                            }
+                        } catch (e) {}
+                        return chunks.join(' ');
+                    }
+
+                    function setImp(el, prop, val) {
+                        if (el && el.style && el.style.setProperty) {
+                            el.style.setProperty(prop, val, 'important');
+                        }
+                    }
+
+                    function getVisibleDirectChildren(el) {
+                        var out = [];
+                        var kids = el.children || [];
+                        for (var i = 0; i < kids.length; i++) {
+                            var kr = kids[i].getBoundingClientRect();
+                            if (kr.width > 2 && kr.height > 2) {
+                                out.push(kids[i]);
+                            }
+                        }
+                        return out;
+                    }
+
+                    function parentOrHost(node) {
+                        if (!node) return null;
+                        if (node.parentElement) return node.parentElement;
+                        var rn = node.getRootNode && node.getRootNode();
+                        return (rn && rn.host) ? rn.host : null;
+                    }
+
+                    function deepElementFromPoint(x, y) {
+                        try {
+                            var el = document.elementFromPoint(x, y);
+                            var guard = 0;
+                            while (el && el.shadowRoot && typeof el.shadowRoot.elementFromPoint === 'function' && guard < 6) {
+                                var inner = el.shadowRoot.elementFromPoint(x, y);
+                                if (!inner || inner === el) break;
+                                el = inner;
+                                guard++;
+                            }
+                            return el;
+                        } catch (e) {
+                            return null;
+                        }
+                    }
+
+                    function isValidFilePathSlot(el) {
+                        if (!el || el.nodeType !== 1) return false;
+                        var tag = (el.tagName || '').toUpperCase();
+                        if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SVG' || tag === 'IMG') return false;
+                        if (el.getAttribute('role') === 'tab' || el.getAttribute('role') === 'button') return false;
+                        if (el.getAttribute('data-ag-touch')) return false;
+                        if (el.querySelector && el.querySelector('input, textarea, [data-ag-touch^="header-"]')) {
+                            return false;
+                        }
+                        var r = el.getBoundingClientRect();
+                        if (r.width <= 8 || r.height <= 10) return false;
+                        var txt = getDeepText(el).replace(/\s+/g, ' ').trim();
+                        return txt.length >= 2 && txt.length <= 500;
+                    }
+
+                    function extractLeafFilenamePrefix(pathEl) {
+                        var raw = getDeepText(pathEl).replace(/\s+/g, ' ').trim();
+                        if (!raw) return '';
+                        var parts = raw.split(/[\s\/\\›»>|]+/);
+                        var chosen = '';
+                        for (var i = parts.length - 1; i >= 0; i--) {
+                            var tok = (parts[i] || '').trim();
+                            if (!tok) continue;
+                            if (/[a-z0-9_\u4e00-\u9fa5-]\.[a-z0-9]{1,12}$/i.test(tok)) {
+                                chosen = tok;
+                                break;
+                            }
+                        }
+                        if (!chosen) {
+                            for (var j = parts.length - 1; j >= 0; j--) {
+                                var tok2 = (parts[j] || '').trim();
+                                if (tok2.length >= 2 && !/^(\{\}|m↓|…|\.+)$/i.test(tok2)) {
+                                    chosen = tok2;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!chosen) return '';
+                        return chosen.slice(0, Math.min(chosen.length, 8)).toLowerCase();
+                    }
+
+                    function matchesTabBarSignature(tabBar, prefix) {
+                        if (!tabBar) return false;
+                        if (prefix && prefix.length >= 2) {
+                            var tabTxt = getDeepText(tabBar).toLowerCase();
+                            if (tabTxt.indexOf(prefix) !== -1) return true;
+                        }
+                        if (queryAllDeepForPolish(tabBar, '[role="tab"], [role="tablist"]').length > 0) {
+                            return true;
+                        }
+                        return false;
+                    }
+
+                    function hasMatchingTabBarAbove(rowEl, pathEl, vw) {
+                        try {
+                            var rowRect = rowEl.getBoundingClientRect();
+                            if (rowRect.top < 58) return false;
+                            var prefix = extractLeafFilenamePrefix(pathEl);
+
+                            // Strategy A: Walk up to 8 DOM / Shadow-Host ancestors to find the sibling Tab Bar header above ActiveFilePane
+                            var cur = rowEl;
+                            for (var d = 0; d < 8 && cur && cur !== document.body && cur !== document.documentElement; d++) {
+                                var anc = cur.parentElement || (cur.getRootNode && cur.getRootNode());
+                                if (!anc) break;
+                                var kids = anc.children || [];
+                                for (var i = 0; i < kids.length; i++) {
+                                    var sib = kids[i];
+                                    if (sib === cur) continue;
+                                    var sr = sib.getBoundingClientRect();
+                                    if (sr.width >= vw * 0.55 && sr.height >= 20 && sr.height <= 120 &&
+                                        sr.top >= 36 && sr.bottom >= rowRect.top - 22 && sr.bottom <= rowRect.top + 14
+                                    ) {
+                                        if (matchesTabBarSignature(sib, prefix)) return true;
+                                    }
+                                }
+                                cur = anc.host ? anc.host : (anc !== cur ? anc : null);
+                            }
+
+                            // Strategy B: Hit-test 18px above the toolbar (directly inside the active Editor Tab Bar)
+                            var probeY = rowRect.top - 18;
+                            if (probeY >= 44) {
+                                var xs = [Math.round(vw * 0.28), Math.round(vw * 0.52), Math.round(vw * 0.72)];
+                                for (var xi = 0; xi < xs.length; xi++) {
+                                    var hit = deepElementFromPoint(xs[xi], probeY);
+                                    var p = hit;
+                                    for (var pd = 0; pd < 6 && p && p !== document.body; pd++) {
+                                        if (p === rowEl || (p.contains && p.contains(rowEl))) break;
+                                        var pr = p.getBoundingClientRect();
+                                        if (pr.width >= vw * 0.55 && pr.height >= 24 && pr.height <= 90 &&
+                                            pr.top >= 36 && pr.bottom >= rowRect.top - 22 && pr.bottom <= rowRect.top + 14
+                                        ) {
+                                            if (matchesTabBarSignature(p, prefix)) return true;
+                                        }
+                                        p = parentOrHost(p);
+                                    }
+                                }
+                            }
+                        } catch (e) {}
+                        return false;
+                    }
+
+                    function stylePathSubtreeInline(node, depth) {
+                        if (!node || node.nodeType !== 1 || depth > 6) return;
+                        var tag = (node.tagName || '').toUpperCase();
+                        if (tag === 'SVG' || tag === 'PATH' || tag === 'IMG' || tag === 'PICTURE' || tag === 'CANVAS') {
+                            setImp(node, 'flex-shrink', '0');
+                            return;
+                        }
+                        var cs = window.getComputedStyle(node);
+                        var disp = (cs && cs.display) || '';
+                        if (disp.indexOf('flex') !== -1) {
+                            setImp(node, 'flex-wrap', 'wrap');
+                            setImp(node, 'justify-content', 'flex-start');
+                            setImp(node, 'align-items', 'center');
+                            setImp(node, 'row-gap', '2px');
+                        }
+                        setImp(node, 'max-width', '100%');
+                        setImp(node, 'min-width', '0');
+                        setImp(node, 'height', 'auto');
+                        setImp(node, 'max-height', 'none');
+                        setImp(node, 'overflow', 'visible');
+                        setImp(node, 'white-space', 'normal');
+                        setImp(node, 'word-break', 'normal');
+                        setImp(node, 'overflow-wrap', 'anywhere');
+                        setImp(node, 'text-overflow', 'clip');
+                        setImp(node, 'direction', 'ltr');
+                        setImp(node, 'text-align', 'left');
+                        setImp(node, '-webkit-mask-image', 'none');
+                        setImp(node, 'mask-image', 'none');
+                        if (node.scrollLeft > 0) {
+                            node.scrollLeft = 0;
+                        }
+                        var kids = node.children || [];
+                        for (var i = 0; i < kids.length && i < 36; i++) {
+                            stylePathSubtreeInline(kids[i], depth + 1);
+                        }
+                    }
+
+                    function isPreviewOrRawButton(btn) {
+                        var t = (btn.textContent || '').trim();
+                        return /^preview$/i.test(t) || /^raw$/i.test(t);
+                    }
+
+                    function styleSingleIconButton(b, sizePx) {
+                        if (!b || isPreviewOrRawButton(b)) return;
+                        var txt = (b.textContent || '').trim();
+                        var hasIconFont = Boolean(b.querySelector && b.querySelector('mat-icon, .material-icons, [class*="material-symbols"], [class*="google-symbols"]'));
+                        if (txt.length > 2 && !hasIconFont) return;
+                        var br = b.getBoundingClientRect();
+                        if (br.width < 10 || br.width > 58 || br.height < 10 || br.height > 50) return;
+                        var sz = sizePx + 'px';
+                        setImp(b, 'width', sz);
+                        setImp(b, 'height', sz);
+                        setImp(b, 'min-width', sz);
+                        setImp(b, 'min-height', sz);
+                        setImp(b, 'padding', '0');
+                        setImp(b, 'border-radius', '8px');
+                        setImp(b, 'display', 'inline-flex');
+                        setImp(b, 'align-items', 'center');
+                        setImp(b, 'justify-content', 'center');
+                        setImp(b, 'flex-shrink', '0');
+                        var svg = b.querySelector && b.querySelector('svg');
+                        if (svg) {
+                            setImp(svg, 'width', '18px');
+                            setImp(svg, 'height', '18px');
+                            setImp(svg, 'flex-shrink', '0');
+                        }
+                    }
+
+                    function styleToolbarActionButtons(container, sizePx) {
+                        var btns = queryButtonsDeepForPolish(container);
+                        for (var i = 0; i < btns.length; i++) {
+                            styleSingleIconButton(btns[i], sizePx);
+                        }
+                    }
+
+                    function containsPreviewRaw(el) {
+                        var tag = (el.tagName || '').toUpperCase();
+                        if ((tag === 'BUTTON' || el.getAttribute('role') === 'button') && isPreviewOrRawButton(el)) {
+                            return true;
+                        }
+                        var btns = queryButtonsDeepForPolish(el);
+                        for (var i = 0; i < btns.length; i++) {
+                            if (isPreviewOrRawButton(btns[i])) return true;
+                        }
+                        return false;
+                    }
+
+                    function alignActionChildrenRow(items, iconSizePx, gapPx) {
+                        var pushedRight = false;
+                        for (var a = 0; a < items.length; a++) {
+                            var item = items[a];
+                            item.setAttribute('data-ag-file-actions', '1');
+                            setImp(item, 'flex', '0 0 auto');
+                            setImp(item, 'width', 'auto');
+                            setImp(item, 'max-width', '100%');
+                            setImp(item, 'margin-right', '0');
+
+                            if (containsPreviewRaw(item)) {
+                                setImp(item, 'margin-left', '0');
+                            } else {
+                                if (!pushedRight) {
+                                    setImp(item, 'margin-left', 'auto');
+                                    pushedRight = true;
+                                } else {
+                                    setImp(item, 'margin-left', '0');
+                                }
+                                if (item.children && item.children.length >= 2) {
+                                    var cs = window.getComputedStyle(item);
+                                    if (cs && cs.display && cs.display.indexOf('flex') !== -1) {
+                                        setImp(item, 'display', 'inline-flex');
+                                        setImp(item, 'align-items', 'center');
+                                        setImp(item, 'gap', gapPx + 'px');
+                                    }
+                                }
+                            }
+
+                            var itemTag = (item.tagName || '').toUpperCase();
+                            if (itemTag === 'BUTTON' || item.getAttribute('role') === 'button') {
+                                styleSingleIconButton(item, iconSizePx);
+                            } else {
+                                styleToolbarActionButtons(item, iconSizePx);
+                            }
+                        }
+                    }
+
+                    function markFilePreviewToolbar(row, pathEl) {
+                        row.setAttribute('data-ag-file-toolbar', '1');
+                        setImp(row, 'display', 'flex');
+                        setImp(row, 'flex-direction', 'row');
+                        setImp(row, 'flex-wrap', 'wrap');
+                        setImp(row, 'align-items', 'center');
+                        setImp(row, 'justify-content', 'flex-start');
+                        setImp(row, 'width', '100%');
+                        setImp(row, 'box-sizing', 'border-box');
+                        setImp(row, 'column-gap', '6px');
+                        setImp(row, 'row-gap', '6px');
+                        setImp(row, 'height', 'auto');
+                        setImp(row, 'min-height', '0');
+                        setImp(row, 'max-height', 'none');
+                        setImp(row, 'padding-top', '6px');
+                        setImp(row, 'padding-bottom', '6px');
+                        setImp(row, 'overflow', 'visible');
+
+                        // Unlock up to 3 single-child fixed-height wrappers so the 2nd row is never clipped
+                        var anc = parentOrHost(row);
+                        for (var ad = 0; ad < 3 && anc && anc !== document.body && anc !== document.documentElement; ad++) {
+                            var ar = anc.getBoundingClientRect();
+                            var alreadyWrap = anc.getAttribute && anc.getAttribute('data-ag-file-toolbar-wrap') === '1';
+                            if ((alreadyWrap || (ar.height > 20 && ar.height <= 64)) && getVisibleDirectChildren(anc).length === 1) {
+                                anc.setAttribute('data-ag-file-toolbar-wrap', '1');
+                                setImp(anc, 'height', 'auto');
+                                setImp(anc, 'min-height', '0');
+                                setImp(anc, 'max-height', 'none');
+                                setImp(anc, 'width', '100%');
+                                setImp(anc, 'overflow', 'visible');
+                            } else {
+                                break;
+                            }
+                            anc = parentOrHost(anc);
+                        }
+
+                        // Row 1: Path takes 100% width and auto-wraps cleanly
+                        pathEl.setAttribute('data-ag-file-path', '1');
+                        setImp(pathEl, 'flex', '1 0 100%');
+                        setImp(pathEl, 'width', '100%');
+                        setImp(pathEl, 'line-height', '1.38');
+                        setImp(pathEl, 'padding-right', '4px');
+                        stylePathSubtreeInline(pathEl, 0);
+
+                        // Row 2: Keep [Preview | Raw] flush left (if present) and push enlarged action buttons flush right!
+                        var kids = getVisibleDirectChildren(row);
+                        var actionItems = [];
+                        for (var k = 0; k < kids.length; k++) {
+                            if (kids[k] !== pathEl) {
+                                actionItems.push(kids[k]);
+                            }
+                        }
+                        if (actionItems.length === 0) return;
+
+                        var rowHasPreviewRaw = containsPreviewRaw(row);
+                        var iconSizePx = rowHasPreviewRaw ? 32 : 34;
+                        var gapPx = rowHasPreviewRaw ? 5 : 6;
+                        setImp(row, 'column-gap', gapPx + 'px');
+
+                        if (actionItems.length === 1) {
+                            // Single right-controls wrapper (visKids = [pathEl, rightControlsWrapper]):
+                            // Stretch wrapper across 100% of Row 2 so its internal items can split left (Preview|Raw) vs flush-right (icons)!
+                            var onlyWrap = actionItems[0];
+                            onlyWrap.setAttribute('data-ag-file-actions', '1');
+                            setImp(onlyWrap, 'flex', '1 0 100%');
+                            setImp(onlyWrap, 'width', '100%');
+                            setImp(onlyWrap, 'max-width', '100%');
+                            setImp(onlyWrap, 'margin-left', '0');
+                            setImp(onlyWrap, 'margin-right', '0');
+                            setImp(onlyWrap, 'display', 'flex');
+                            setImp(onlyWrap, 'flex-direction', 'row');
+                            setImp(onlyWrap, 'flex-wrap', 'nowrap');
+                            setImp(onlyWrap, 'align-items', 'center');
+                            setImp(onlyWrap, 'justify-content', rowHasPreviewRaw ? 'space-between' : 'flex-end');
+                            setImp(onlyWrap, 'gap', gapPx + 'px');
+                            setImp(onlyWrap, 'box-sizing', 'border-box');
+
+                            var subKids = getVisibleDirectChildren(onlyWrap);
+                            if (subKids.length >= 1) {
+                                alignActionChildrenRow(subKids, iconSizePx, gapPx);
+                            } else {
+                                styleToolbarActionButtons(onlyWrap, iconSizePx);
+                            }
+                        } else {
+                            alignActionChildrenRow(actionItems, iconSizePx, gapPx);
+                        }
+                    }
+
+                    function countRightSideControls(kids) {
+                        var btnCount = 0;
+                        var svgCount = 0;
+                        for (var i = 1; i < kids.length; i++) {
+                            var el = kids[i];
+                            var tag = (el.tagName || '').toUpperCase();
+                            if (tag === 'BUTTON' || el.getAttribute('role') === 'button' || tag === 'A') {
+                                btnCount++;
+                            } else {
+                                btnCount += queryButtonsDeepForPolish(el).length;
+                            }
+                            svgCount += queryAllDeepForPolish(el, 'svg').length;
+                        }
+                        return Math.max(btnCount, svgCount);
+                    }
+
+                    function enhanceFilePreviewToolbar(vw) {
+                        try {
+                            var allBtns = queryButtonsDeepForPolish(document.documentElement || document);
+                            var handledRows = [];
+
+                            // Pass 1: Proven fast-path for Markdown / Rich file previews containing [Preview | Raw]
+                            for (var i = 0; i < allBtns.length; i++) {
+                                var b = allBtns[i];
+                                var bt = (b.textContent || '').trim();
+                                if (!/^preview$/i.test(bt)) continue;
+                                var br = b.getBoundingClientRect();
+                                if (br.width < 20 || br.height < 12 || br.top < 58) continue;
+
+                                var cur = parentOrHost(b);
+                                for (var d = 0; d < 6 && cur && cur !== document.body && cur !== document.documentElement; d++) {
+                                    var tag = (cur.tagName || '').toUpperCase();
+                                    if (tag === 'HEADER' || tag === 'NAV') break;
+                                    var cr = cur.getBoundingClientRect();
+                                    var maxH = cur.getAttribute('data-ag-file-toolbar') === '1' ? 280 : 88;
+                                    if (cr.top >= 58 && cr.width >= vw * 0.65 && cr.height >= 20 && cr.height <= maxH) {
+                                        var hasRaw = false;
+                                        var rowBtns = queryButtonsDeepForPolish(cur);
+                                        for (var rb = 0; rb < rowBtns.length; rb++) {
+                                            if (/^raw$/i.test((rowBtns[rb].textContent || '').trim())) {
+                                                hasRaw = true;
+                                                break;
+                                            }
+                                        }
+                                        if (hasRaw) {
+                                            var visKids = getVisibleDirectChildren(cur);
+                                            if (visKids.length >= 2) {
+                                                var previewIdx = -1;
+                                                for (var vk = 0; vk < visKids.length; vk++) {
+                                                    if (visKids[vk] === b || (visKids[vk].contains && visKids[vk].contains(b))) {
+                                                        previewIdx = vk;
+                                                        break;
+                                                    }
+                                                }
+                                                if (previewIdx > 0 && isValidFilePathSlot(visKids[0])) {
+                                                    handledRows.push(cur);
+                                                    markFilePreviewToolbar(cur, visKids[0]);
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    cur = parentOrHost(cur);
+                                }
+                            }
+
+                            // Pass 2: Universal Editor-Tab-Correlated matcher for ALL file types (.kt, .json, .apk, .py, LICENSE, etc.)
+                            var candidates = queryAllDeepForPolish(document.documentElement || document, 'button, [role="button"], a, svg');
+                            var seenRows = [];
+                            for (var j = 0; j < candidates.length; j++) {
+                                var cand = candidates[j];
+                                if (cand.closest && cand.closest('header, nav, pre, code, textarea, [role="menu"], [role="listbox"], [data-ag-ps-dialog="1"]')) {
+                                    continue;
+                                }
+                                var r2 = cand.getBoundingClientRect();
+                                if (r2.width < 10 || r2.width > 110 || r2.height < 10 || r2.height > 52) continue;
+                                if (r2.top < 58 || r2.left < vw * 0.42) continue;
+
+                                var p = parentOrHost(cand);
+                                for (var pd = 0; pd < 6 && p && p !== document.body && p !== document.documentElement; pd++) {
+                                    var pTag = (p.tagName || '').toUpperCase();
+                                    if (pTag === 'HEADER' || pTag === 'NAV' || pTag === 'PRE' || pTag === 'CODE') break;
+                                    if (seenRows.indexOf(p) !== -1 || handledRows.indexOf(p) !== -1) {
+                                        p = parentOrHost(p);
+                                        continue;
+                                    }
+                                    var pr = p.getBoundingClientRect();
+                                    var already = p.getAttribute && p.getAttribute('data-ag-file-toolbar') === '1';
+                                    if (pr.top >= 58 && pr.width >= vw * 0.65 && pr.height >= 20 && pr.height <= (already ? 280 : 68)) {
+                                        seenRows.push(p);
+                                        if (p.querySelector && p.querySelector('textarea, input, [contenteditable="true"], [data-ag-touch^="header-"]')) {
+                                            p = parentOrHost(p);
+                                            continue;
+                                        }
+                                        var kids2 = getVisibleDirectChildren(p);
+                                        if (kids2.length >= 2 && isValidFilePathSlot(kids2[0]) && countRightSideControls(kids2) >= 2) {
+                                            if (already || hasMatchingTabBarAbove(p, kids2[0], vw)) {
+                                                handledRows.push(p);
+                                                markFilePreviewToolbar(p, kids2[0]);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    p = parentOrHost(p);
+                                }
+                            }
+                        } catch (e) {}
+                    }
+
+                    function showRemoteHostDeleteConfirm(hostLabel, onConfirm) {
+                        var existing = document.getElementById('ag-rc-del-confirm-backdrop');
+                        if (existing && existing.parentNode) {
+                            existing.parentNode.removeChild(existing);
+                        }
+
+                        var backdrop = document.createElement('div');
+                        backdrop.id = 'ag-rc-del-confirm-backdrop';
+                        backdrop.setAttribute('role', 'dialog');
+                        backdrop.setAttribute('aria-modal', 'true');
+                        backdrop.style.cssText =
+                            'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;' +
+                            'padding:24px;background:rgba(0,0,0,0.58);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);';
+
+                        var card = document.createElement('div');
+                        card.style.cssText =
+                            'width:100%;max-width:320px;border-radius:20px;padding:20px 20px 16px;' +
+                            'background:#1E2026;border:1px solid rgba(255,255,255,0.10);' +
+                            'box-shadow:0 16px 40px rgba(0,0,0,0.45);color:#F1F3F5;font-family:system-ui,-apple-system,sans-serif;';
+
+                        var title = document.createElement('div');
+                        title.textContent = '移除远程主机？';
+                        title.style.cssText = 'font-size:17px;font-weight:600;margin-bottom:8px;letter-spacing:-0.2px;';
+
+                        var desc = document.createElement('div');
+                        desc.textContent = hostLabel
+                            ? ('确定要从 Remote Control 列表中移除「' + hostLabel + '」吗？')
+                            : '确定要从 Remote Control 列表中移除该远程主机吗？';
+                        desc.style.cssText = 'font-size:13.5px;line-height:1.5;color:#9AA0A6;margin-bottom:18px;';
+
+                        var btnRow = document.createElement('div');
+                        btnRow.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;';
+
+                        var cancelBtn = document.createElement('button');
+                        cancelBtn.type = 'button';
+                        cancelBtn.textContent = '取消';
+                        cancelBtn.style.cssText =
+                            'flex:1;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);' +
+                            'background:#282B33;color:#E8EAED;font-size:14px;font-weight:500;cursor:pointer;';
+
+                        var confirmBtn = document.createElement('button');
+                        confirmBtn.type = 'button';
+                        confirmBtn.textContent = '确认移除';
+                        confirmBtn.style.cssText =
+                            'flex:1;height:40px;border-radius:999px;border:1px solid rgba(242,139,130,0.35);' +
+                            'background:rgba(242,139,130,0.18);color:#F28B82;font-size:14px;font-weight:600;cursor:pointer;';
+
+                        function closeDialog() {
+                            if (backdrop.parentNode) {
+                                backdrop.parentNode.removeChild(backdrop);
+                            }
+                        }
+
+                        backdrop.addEventListener('click', function(e) {
+                            if (e.target === backdrop) closeDialog();
+                        });
+                        cancelBtn.addEventListener('click', function(e) {
+                            e.stopPropagation();
+                            closeDialog();
+                        });
+                        confirmBtn.addEventListener('click', function(e) {
+                            e.stopPropagation();
+                            closeDialog();
+                            onConfirm();
+                        });
+
+                        btnRow.appendChild(cancelBtn);
+                        btnRow.appendChild(confirmBtn);
+                        card.appendChild(title);
+                        card.appendChild(desc);
+                        card.appendChild(btnRow);
+                        backdrop.appendChild(card);
+                        (document.body || document.documentElement).appendChild(backdrop);
+                    }
+
+                    /**
+                     * Remote Control host selection page polish:
+                     * Separates the top-right Refresh button from each host card's Delete (trash) button,
+                     * styles each host row as a clean padded card, and guards Delete with a Trusted-Types-safe
+                     * Material 3 confirmation dialog (since WebView's default window.confirm returns false silently).
+                     */
+                    function enhanceRemoteControlHostList(vw) {
+                        try {
+                            var headings = queryAllDeepForPolish(document.documentElement || document, 'h1, h2, h3, div, span');
+                            var titleEl = null;
+                            for (var i = 0; i < headings.length; i++) {
+                                var h = headings[i];
+                                if ((h.textContent || '').trim() !== 'Remote Control') continue;
+                                if (h.children && h.children.length > 1) continue;
+                                if (h.closest && h.closest('button, a, [role="button"], nav, aside, [role="menuitem"]')) continue;
+                                var hr = h.getBoundingClientRect();
+                                if (hr.width >= 70 && hr.height >= 16 && hr.height <= 56 && hr.top >= 48 && hr.top <= 240) {
+                                    titleEl = h;
+                                    break;
+                                }
+                            }
+                            if (!titleEl) return;
+
+                            var headerRow = parentOrHost(titleEl);
+                            var pageContainer = null;
+                            for (var d = 0; d < 5 && headerRow && headerRow !== document.body; d++) {
+                                var hBtns = queryButtonsDeepForPolish(headerRow);
+                                var hRect = headerRow.getBoundingClientRect();
+                                if (hBtns.length >= 1 && hBtns.length <= 3 && hRect.width >= vw * 0.55 && hRect.height <= 84) {
+                                    pageContainer = parentOrHost(headerRow);
+                                    setImp(headerRow, 'margin-bottom', '20px');
+                                    setImp(headerRow, 'padding-bottom', '14px');
+                                    setImp(headerRow, 'border-bottom', '1px solid rgba(128, 134, 139, 0.18)');
+                                    setImp(headerRow, 'align-items', 'center');
+
+                                    var refreshBtn = hBtns[hBtns.length - 1];
+                                    setImp(refreshBtn, 'width', '40px');
+                                    setImp(refreshBtn, 'height', '40px');
+                                    setImp(refreshBtn, 'min-width', '40px');
+                                    setImp(refreshBtn, 'min-height', '40px');
+                                    setImp(refreshBtn, 'border-radius', '999px');
+                                    setImp(refreshBtn, 'background', 'rgba(138, 180, 248, 0.14)');
+                                    setImp(refreshBtn, 'border', '1px solid rgba(138, 180, 248, 0.28)');
+                                    setImp(refreshBtn, 'display', 'inline-flex');
+                                    setImp(refreshBtn, 'align-items', 'center');
+                                    setImp(refreshBtn, 'justify-content', 'center');
+                                    var rSvg = refreshBtn.querySelector && refreshBtn.querySelector('svg');
+                                    if (rSvg) {
+                                        setImp(rSvg, 'width', '19px');
+                                        setImp(rSvg, 'height', '19px');
+                                    }
+                                    break;
+                                }
+                                headerRow = parentOrHost(headerRow);
+                            }
+
+                            if (!pageContainer) return;
+
+                            var hostBtns = queryButtonsDeepForPolish(pageContainer);
+                            for (var j = 0; j < hostBtns.length; j++) {
+                                var btn = hostBtns[j];
+                                if (headerRow && headerRow.contains && headerRow.contains(btn)) continue;
+                                var br = btn.getBoundingClientRect();
+                                if (br.width <= 8 || br.width > 56 || br.height <= 8 || br.height > 56) continue;
+                                if (br.left < vw * 0.58) continue;
+
+                                var hostRow = parentOrHost(btn);
+                                for (var hd = 0; hd < 5 && hostRow && hostRow !== pageContainer && hostRow !== document.body; hd++) {
+                                    var rr = hostRow.getBoundingClientRect();
+                                    if (rr.width >= vw * 0.55 && rr.height >= 36 && rr.height <= 130) {
+                                        setImp(hostRow, 'padding', '14px 14px 14px 16px');
+                                        setImp(hostRow, 'margin-top', '12px');
+                                        setImp(hostRow, 'margin-bottom', '12px');
+                                        setImp(hostRow, 'border-radius', '16px');
+                                        setImp(hostRow, 'background', 'rgba(128, 134, 139, 0.09)');
+                                        setImp(hostRow, 'border', '1px solid rgba(128, 134, 139, 0.18)');
+                                        setImp(hostRow, 'align-items', 'center');
+                                        break;
+                                    }
+                                    hostRow = parentOrHost(hostRow);
+                                }
+
+                                setImp(btn, 'width', '38px');
+                                setImp(btn, 'height', '38px');
+                                setImp(btn, 'min-width', '38px');
+                                setImp(btn, 'min-height', '38px');
+                                setImp(btn, 'margin-left', '16px');
+                                setImp(btn, 'border-radius', '10px');
+                                setImp(btn, 'background', 'rgba(242, 139, 130, 0.11)');
+                                setImp(btn, 'border', '1px solid rgba(242, 139, 130, 0.25)');
+                                setImp(btn, 'color', '#F28B82');
+                                setImp(btn, 'display', 'inline-flex');
+                                setImp(btn, 'align-items', 'center');
+                                setImp(btn, 'justify-content', 'center');
+                                setImp(btn, 'flex-shrink', '0');
+
+                                if (btn.getAttribute('data-ag-rc-del-guard') !== '1') {
+                                    btn.setAttribute('data-ag-rc-del-guard', '1');
+                                    btn.addEventListener('click', function(ev) {
+                                        var targetBtn = ev.currentTarget;
+                                        if (targetBtn.__agAllowDeleteOnce) {
+                                            targetBtn.__agAllowDeleteOnce = false;
+                                            return;
+                                        }
+                                        ev.preventDefault();
+                                        ev.stopImmediatePropagation();
+                                        ev.stopPropagation();
+
+                                        var rowNode = parentOrHost(targetBtn);
+                                        var hostLabel = '';
+                                        for (var k = 0; k < 4 && rowNode && rowNode !== document.body; k++) {
+                                            var raw = getDeepText(rowNode).split(/\s+/)[0] || '';
+                                            if (raw && raw.length <= 60 && raw.toLowerCase() !== 'remote') {
+                                                hostLabel = raw;
+                                                break;
+                                            }
+                                            rowNode = parentOrHost(rowNode);
+                                        }
+                                        showRemoteHostDeleteConfirm(hostLabel, function() {
+                                            targetBtn.__agAllowDeleteOnce = true;
+                                            targetBtn.click();
+                                        });
+                                        return false;
+                                    }, true);
+                                }
+                            }
                         } catch (e) {}
                     }
 
@@ -4153,6 +4954,12 @@ object WebBridgeScript {
                     window.addEventListener('hashchange', function() {
                         setTimeout(function() { hideTopBarFeedbackButtons(); requestTopBarAvatarFromTop(); }, 120);
                     });
+
+                    window.addEventListener('click', function() {
+                        setTimeout(hideTopBarFeedbackButtons, 90);
+                        setTimeout(hideTopBarFeedbackButtons, 320);
+                        setTimeout(hideTopBarFeedbackButtons, 750);
+                    }, true);
 
                     if (typeof MutationObserver !== 'undefined' && document.documentElement) {
                         var fbTimer = null;

@@ -1,5 +1,15 @@
 package com.example.antigravity.ui
 
+import android.annotation.SuppressLint
+import android.net.Uri
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -55,8 +65,10 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -82,6 +94,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 
 enum class ControlCenterPresentation {
     SHEET,
@@ -96,6 +109,10 @@ data class ClientUiState(
     val initialExpandAdvanced: Boolean = false,
     val savedUrl: String = "https://antigravity.google.com",
     val defaultUrl: String = "https://antigravity.google.com",
+    val usageDashboardUrl: String = "",
+    val isUsageDashboardVisible: Boolean = false,
+    val usageDashboardLaunchUrl: String = "",
+    val isUsageDashboardEditingUrl: Boolean = false,
     val versionLabel: String = "v1.3.0",
     val keepAliveEnabled: Boolean = true,
     val smartNotifyEnabled: Boolean = true,
@@ -110,6 +127,12 @@ interface ClientOverlayCallbacks {
     fun onDismissControlCenter()
     fun onReloadPage()
     fun onSwitchAccount()
+    fun onOpenUsageDashboard(editUrlFirst: Boolean = false)
+    fun onDismissUsageDashboard()
+    fun onSaveAndOpenUsageDashboard(url: String)
+    fun onClearUsageDashboardUrl()
+    fun onSetUsageDashboardEditing(editing: Boolean)
+    fun onUsageWebViewChanged(webView: WebView?)
     fun onToggleTouchComfort(enabled: Boolean)
     fun onToggleKeepAlive(enabled: Boolean)
     fun onToggleSmartNotify(enabled: Boolean)
@@ -283,6 +306,26 @@ fun ClientOverlayRoot(
                 modifier = Modifier.fillMaxSize()
             ) {
                 ControlCenterSubPage(
+                    state = state,
+                    palette = palette,
+                    callbacks = callbacks
+                )
+            }
+
+            // 5. Independent Secondary WebView Sub-Page (Usage & Quota Dashboard)
+            AnimatedVisibility(
+                visible = state.isUsageDashboardVisible,
+                enter = slideInHorizontally(
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                    initialOffsetX = { fullWidth -> fullWidth }
+                ) + fadeIn(tween(150)),
+                exit = slideOutHorizontally(
+                    animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+                    targetOffsetX = { fullWidth -> fullWidth }
+                ) + fadeOut(tween(130)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                UsageDashboardSubPage(
                     state = state,
                     palette = palette,
                     callbacks = callbacks
@@ -742,6 +785,22 @@ private fun ControlCenterBodyContent(
                     }
                 )
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Usage & Quota Analysis Dashboard Entry Card
+            UsageDashboardEntryCard(
+                savedUrl = state.usageDashboardUrl,
+                palette = palette,
+                onOpen = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    callbacks.onOpenUsageDashboard(editUrlFirst = false)
+                },
+                onEditUrl = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    callbacks.onOpenUsageDashboard(editUrlFirst = true)
+                }
+            )
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -1447,4 +1506,650 @@ private object ClientIcons {
             }
         }
     }
+
+    val BarChart: ImageVector by lazy {
+        outlineIcon("BarChart") {
+            strokePath {
+                moveTo(4f, 20f)
+                horizontalLineTo(20f)
+                moveTo(7f, 16.5f)
+                verticalLineTo(11f)
+                moveTo(12f, 16.5f)
+                verticalLineTo(6f)
+                moveTo(17f, 16.5f)
+                verticalLineTo(9f)
+            }
+        }
+    }
+
+    val ChevronRight: ImageVector by lazy {
+        outlineIcon("ChevronRight") {
+            strokePath {
+                moveTo(9f, 6f)
+                lineTo(15f, 12f)
+                lineTo(9f, 18f)
+            }
+        }
+    }
+
+    val EditPencil: ImageVector by lazy {
+        outlineIcon("EditPencil") {
+            strokePath {
+                moveTo(15.2f, 5.2f)
+                lineTo(18.8f, 8.8f)
+                moveTo(5f, 19f)
+                lineTo(6.2f, 14.4f)
+                lineTo(16.2f, 4.4f)
+                curveTo(16.9f, 3.7f, 18f, 3.7f, 18.7f, 4.4f)
+                lineTo(19.6f, 5.3f)
+                curveTo(20.3f, 6f, 20.3f, 7.1f, 19.6f, 7.8f)
+                lineTo(9.6f, 17.8f)
+                close()
+            }
+        }
+    }
 }
+
+private fun formatDisplayHost(rawUrl: String): String {
+    if (rawUrl.isBlank()) return ""
+    return try {
+        val uri = Uri.parse(rawUrl)
+        val host = uri.host?.takeIf { it.isNotBlank() }
+        val port = uri.port
+        when {
+            host != null && port > 0 -> "$host:$port"
+            host != null -> host
+            else -> rawUrl
+        }
+    } catch (_: Exception) {
+        rawUrl
+    }
+}
+
+@Composable
+private fun UsageDashboardEntryCard(
+    savedUrl: String,
+    palette: SheetPalette,
+    onOpen: () -> Unit,
+    onEditUrl: () -> Unit
+) {
+    val isConfigured = savedUrl.isNotBlank()
+    val subtitle = if (isConfigured) {
+        "已配置 · ${formatDisplayHost(savedUrl)}"
+    } else {
+        "未配置网址，点击粘贴自定义看板链接"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = palette.cardBg,
+        border = BorderStroke(0.5.dp, palette.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpen)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(palette.iconBadgeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = ClientIcons.BarChart,
+                    contentDescription = null,
+                    tint = palette.iconTint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "额度与用量分析",
+                    color = palette.primaryText,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = subtitle,
+                    color = palette.secondaryText,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isConfigured) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(palette.tonalChipBg)
+                        .clickable(onClick = onEditUrl),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = ClientIcons.EditPencil,
+                        contentDescription = "编辑看板地址",
+                        tint = palette.iconTint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = ClientIcons.ChevronRight,
+                contentDescription = null,
+                tint = palette.secondaryText,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun UsageDashboardSubPage(
+    state: ClientUiState,
+    palette: SheetPalette,
+    callbacks: ClientOverlayCallbacks
+) {
+    val haptic = LocalHapticFeedback.current
+    val showEditor = state.isUsageDashboardEditingUrl || state.usageDashboardLaunchUrl.isBlank()
+
+    var isLoading by remember { mutableStateOf(false) }
+    var loadProgress by remember { mutableFloatStateOf(0f) }
+    var pageError by remember { mutableStateOf<String?>(null) }
+    var secondaryWebView by remember { mutableStateOf<WebView?>(null) }
+    var lastLoadedUrl by remember { mutableStateOf("") }
+
+    // Ensure parent Activity drops the WebView reference when leaving this subpage
+    DisposableEffect(Unit) {
+        onDispose {
+            callbacks.onUsageWebViewChanged(null)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.pageBg)
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onClick = {}
+            )
+    ) {
+        // Top navigation bar matching ControlCenterSubPage
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .background(palette.sheetBg)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (state.isUsageDashboardEditingUrl && state.usageDashboardUrl.isNotBlank()) {
+                            callbacks.onSetUsageDashboardEditing(false)
+                        } else {
+                            callbacks.onDismissUsageDashboard()
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = ClientIcons.ChevronLeft,
+                    contentDescription = "返回",
+                    tint = palette.secondaryText,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = "返回",
+                    color = palette.secondaryText,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            Text(
+                text = "额度与用量分析",
+                color = palette.primaryText,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            if (!showEditor) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            pageError = null
+                            isLoading = true
+                            loadProgress = 0.12f
+                            val wv = secondaryWebView
+                            if (wv != null) {
+                                if (wv.url.isNullOrBlank() || wv.url == "about:blank") {
+                                    wv.loadUrl(state.usageDashboardLaunchUrl)
+                                } else {
+                                    wv.reload()
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = ClientIcons.Refresh,
+                        contentDescription = "刷新看板",
+                        tint = palette.secondaryText,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            callbacks.onSetUsageDashboardEditing(true)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = ClientIcons.EditPencil,
+                        contentDescription = "修改看板地址",
+                        tint = palette.secondaryText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = palette.divider
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            if (showEditor) {
+                UsageDashboardUrlEditor(
+                    savedUrl = state.usageDashboardUrl,
+                    palette = palette,
+                    canCancelToView = state.usageDashboardUrl.isNotBlank(),
+                    onSaveAndOpen = { url ->
+                        pageError = null
+                        lastLoadedUrl = ""
+                        callbacks.onSaveAndOpenUsageDashboard(url)
+                    },
+                    onCancel = {
+                        callbacks.onSetUsageDashboardEditing(false)
+                    },
+                    onClear = {
+                        pageError = null
+                        lastLoadedUrl = ""
+                        callbacks.onClearUsageDashboardUrl()
+                    }
+                )
+            } else {
+                val targetUrl = state.usageDashboardLaunchUrl
+                val webBgColor = if (state.isDark) {
+                    android.graphics.Color.parseColor("#0B0B0D")
+                } else {
+                    android.graphics.Color.WHITE
+                }
+
+                DisposableEffect(Unit) {
+                    onDispose {
+                        val wv = secondaryWebView
+                        secondaryWebView = null
+                        callbacks.onUsageWebViewChanged(null)
+                        if (wv != null) {
+                            try {
+                                wv.stopLoading()
+                                wv.loadUrl("about:blank")
+                                wv.removeAllViews()
+                                wv.destroy()
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+
+                AndroidView(
+                    factory = { context ->
+                        WebView(context).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(webBgColor)
+                            isVerticalScrollBarEnabled = false
+                            isHorizontalScrollBarEnabled = false
+
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                databaseEnabled = true
+                                useWideViewPort = true
+                                loadWithOverviewMode = true
+                                setSupportZoom(false)
+                                builtInZoomControls = false
+                                displayZoomControls = false
+                                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                cacheMode = WebSettings.LOAD_DEFAULT
+                                userAgentString =
+                                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.107 Mobile Safari/537.36"
+                            }
+
+                            val cookieManager = CookieManager.getInstance()
+                            cookieManager.setAcceptCookie(true)
+                            cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    val clamped = newProgress.coerceIn(0, 100)
+                                    loadProgress = (clamped / 100f).coerceAtLeast(0.08f)
+                                    isLoading = clamped < 100
+                                }
+                            }
+
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val scheme = request?.url?.scheme?.lowercase()
+                                    return !(scheme == "http" || scheme == "https")
+                                }
+
+                                override fun onPageStarted(
+                                    view: WebView?,
+                                    url: String?,
+                                    favicon: android.graphics.Bitmap?
+                                ) {
+                                    pageError = null
+                                    isLoading = true
+                                    if (loadProgress < 0.1f) loadProgress = 0.12f
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    isLoading = false
+                                    loadProgress = 1f
+                                    try {
+                                        CookieManager.getInstance().flush()
+                                    } catch (_: Exception) {}
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        val rawDesc = error?.description?.toString().orEmpty()
+                                        if (rawDesc.contains("ERR_ABORTED", ignoreCase = true)) {
+                                            return
+                                        }
+                                        isLoading = false
+                                        pageError = rawDesc.takeIf { it.isNotBlank() }
+                                            ?: "无法加载看板页面，请检查网络或地址配置"
+                                    }
+                                }
+                            }
+
+                            secondaryWebView = this
+                            callbacks.onUsageWebViewChanged(this)
+                            if (targetUrl.isNotBlank()) {
+                                lastLoadedUrl = targetUrl
+                                isLoading = true
+                                loadProgress = 0.12f
+                                loadUrl(targetUrl)
+                            }
+                        }
+                    },
+                    update = { wv ->
+                        wv.setBackgroundColor(webBgColor)
+                        if (targetUrl.isNotBlank() && targetUrl != lastLoadedUrl) {
+                            lastLoadedUrl = targetUrl
+                            pageError = null
+                            isLoading = true
+                            loadProgress = 0.12f
+                            wv.loadUrl(targetUrl)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                TopThinLoadingBar(
+                    visible = isLoading,
+                    progress = loadProgress,
+                    accentColor = palette.accent,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                )
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = pageError != null,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(150)),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    OfflineErrorScreen(
+                        palette = palette,
+                        message = "看板加载失败，请确认网络畅通或检查看板地址与鉴权状态。",
+                        detail = pageError,
+                        onRetry = {
+                            pageError = null
+                            isLoading = true
+                            loadProgress = 0.12f
+                            val wv = secondaryWebView
+                            if (wv != null && targetUrl.isNotBlank()) {
+                                wv.loadUrl(targetUrl)
+                            }
+                        },
+                        onOpenSettings = {
+                            callbacks.onSetUsageDashboardEditing(true)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageDashboardUrlEditor(
+    savedUrl: String,
+    palette: SheetPalette,
+    canCancelToView: Boolean,
+    onSaveAndOpen: (String) -> Unit,
+    onCancel: () -> Unit,
+    onClear: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    var urlInput by remember(savedUrl) { mutableStateOf(savedUrl) }
+    val isValid = urlInput.trim().isNotEmpty()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.sheetBg)
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(horizontal = 18.dp, vertical = 20.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = palette.cardBg,
+            border = BorderStroke(0.5.dp, palette.cardBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(palette.iconBadgeBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = ClientIcons.BarChart,
+                            contentDescription = null,
+                            tint = palette.iconTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "配置看板网址",
+                            color = palette.primaryText,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "仅保存在本机，不会写入公开代码",
+                            color = palette.secondaryText,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = "粘贴你的用量看板 HTTPS 地址（首次鉴权可直接粘贴带 ?token=... 的链接）。App 会自动把鉴权 Cookie 持久化，并在本地脱敏只保存基础网址。",
+                    color = palette.secondaryText,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    placeholder = {
+                        Text(
+                            text = "https://your-dashboard.example.com",
+                            color = palette.secondaryText.copy(alpha = 0.6f),
+                            fontSize = 13.sp
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.cardBorder,
+                        focusedContainerColor = palette.sheetBg,
+                        unfocusedContainerColor = palette.sheetBg,
+                        focusedTextColor = palette.primaryText,
+                        unfocusedTextColor = palette.primaryText,
+                        cursorColor = palette.accent
+                    ),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSaveAndOpen(urlInput)
+                    },
+                    enabled = isValid,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent
+                    ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "保存并打开看板",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                if (canCancelToView) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCancel()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(0.8.dp, palette.cardBorder),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "返回看板",
+                                color = palette.primaryText,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onClear()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "清除已存网址",
+                                color = palette.danger,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
