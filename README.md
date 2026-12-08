@@ -4,7 +4,7 @@
 **基于开源项目深度增强的 Google Antigravity 网页版 Android 客户端（非官方第三方开源版本）。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.3.2-1A73E8.svg)](https://github.com/EgbertLi/antigravity-mobile-android/releases)
+[![Release](https://img.shields.io/badge/Release-v1.3.3-1A73E8.svg)](https://github.com/EgbertLi/antigravity-mobile-android/releases)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 
@@ -16,10 +16,12 @@
 
 ## 🇨🇳 简体中文
 
-### ✨ 主要特性（v1.3.2）
-- **内嵌「额度与用量分析」原生二级页（v1.3.2 新增）**：在控制中心（三指抽屉 & `Settings → Client Settings`）提供通用的本地自定义看板入口，以右进左出原生二级页 + **完全隔离的独立次级 `WebView`** 加载个人用量看板（不打断底层主会话、不注入主站触控脚本），首次粘贴带 `?token=...` 链接时自动持久化 Cookie 并在本机脱敏只保存纯净基础地址（公开代码零硬编码）。
-- **全文件类型预览路径自动折行 & 工具栏重排（v1.3.2 新增）**：将文件预览工具栏原位拆为两行——第一行完整折行展示面包屑路径（覆盖 `.md`、代码、JSON、二进制等全文件类型，不再挤在窄缝里左右横滑），第二行 `Preview | Raw` 居左、右侧操作图标放大并贴齐最右边缘。
-- **`Remote Control` 主机页防误触优化（v1.3.2 新增）**：将顶部刷新钮做成独立圆胶囊并与下方主机卡片拉开物理间距，同时为删除垃圾桶按钮挂载 Material 3 二次确认弹窗，杜绝手滑误删远程主机。
+### ✨ 主要特性（v1.3.3）
+- **`ask_question` 交互弹窗防误触与两行重排（v1.3.3 新增）**：将弹窗顶部翻页、收起/展开与关闭按钮调整为更顺手的尺寸与实体间距（展开态 `32px` / 收起态 `30px`，中性灰底、无红底、无热区外扩防误触关闭），展开态顶栏自动拆分为两行释放完整问题标题宽度；底部将 `Other` 输入行与 `Skip` / `Continue ↵` / `Submit` 胶囊按钮分排呈现并统一高度对齐，解决提交按钮变形重叠问题。
+- **底部输入框停止方块（Stop square）修复（v1.3.3 新增）**：新增纯 CSS 色块停止按钮识别（不依赖 `<svg>`），生成期间稳定维持 `40×40` 圆形外观与居中 `12×12` 红色圆角方块，避免错位为竖条圆角矩形或误把麦克风当发送钮。
+- **内嵌「额度与用量分析」原生二级页（v1.3.2）**：在控制中心（三指抽屉 & `Settings → Client Settings`）提供通用的本地自定义看板入口，以右进左出原生二级页 + **完全隔离的独立次级 `WebView`** 加载个人用量看板（不打断底层主会话、不注入主站触控脚本），首次粘贴带 `?token=...` 链接时自动持久化 Cookie 并在本机脱敏只保存纯净基础地址（公开代码零硬编码）。
+- **全文件类型预览路径自动折行 & 工具栏重排（v1.3.2）**：将文件预览工具栏原位拆为两行——第一行完整折行展示面包屑路径（覆盖 `.md`、代码、JSON、二进制等全文件类型，不再挤在窄缝里左右横滑），第二行 `Preview | Raw` 居左、右侧操作图标放大并贴齐最右边缘。
+- **`Remote Control` 主机页防误触优化（v1.3.2）**：将顶部刷新钮做成独立圆胶囊并与下方主机卡片拉开物理间距，同时为删除垃圾桶按钮挂载 Material 3 二次确认弹窗，杜绝手滑误删远程主机。
 - **Remote Control 全量兼容（v1.3.1）**：通过全 frame `document_start` 注入与跨 frame `postMessage` 状态同步，使 **Remote Control** 工作区完整享有与 Remote Conversations 一致的易触控放大、`Add Context` 三格上传卡片、侧滑返回、顶栏去冗余 `[!]` 气泡与跨 frame 右上角间距对齐，以及丝滑不跳动的主页列表滚动。
 - **全新现代品牌图标 & 无裁边开屏页**：采用钴蓝深靛渐变与纯白悬浮丝带 `A` 图标，严格居中对齐 Android `66dp` 安全显示区并配套极简状态栏通知图标；开屏呼吸动画完整无裁边。
 - **Material 3 双形态控制中心（平时 100% 隐藏）**：
@@ -56,10 +58,12 @@
 
 ## 🌐 English
 
-### ✨ Highlights (v1.3.2)
-- **Built-In Usage & Quota Dashboard Sub-Page (New in v1.3.2)**: Adds a configurable local dashboard entry inside the Control Center (3-finger sheet & `Settings → Client Settings`) backed by a horizontal native sub-page and an **isolated secondary `WebView`** (keeps the main session alive, injects no main-site scripts, automatically persists auth cookies, and strips `?token=` query parameters before saving to `SharedPreferences` — zero hardcoded private URLs or secrets).
-- **Two-Row File Preview Toolbar with Auto-Wrapping Paths (New in v1.3.2)**: Unwraps cramped file preview paths onto a dedicated full-width wrapping row across all file types (`.md`, source code, JSON, binaries, etc.), while keeping `Preview | Raw` on the left and enlarged action icons aligned flush right on Row 2.
-- **Remote Control Host List Safety Polish (New in v1.3.2)**: Visually separates the top Refresh pill from padded host cards and guards the Delete button with a Material 3 confirmation modal to prevent accidental host removal.
+### ✨ Highlights (v1.3.3)
+- **`ask_question` Prompt Card Touch Polish & 2-Row Layout (New in v1.3.3)**: Refines header expand/collapse and close buttons (`32px` expanded / `30px` collapsed, neutral gray pills, zero slop overlap) with clear physical separation to prevent accidental closes, expands the header into two rows for full-width question titles, and separates the `Other` input row from right-aligned `34px` `Skip` / `Continue ↵` / `Submit` capsules to eliminate overlap and circle-squashing bugs.
+- **Composer Stop Square Fix (New in v1.3.3)**: Detects pure-CSS Stop indicators (without `<svg>`) so the generating Stop button keeps a crisp `40×40` circular container with a centered `12×12` red rounded square instead of falling back to a stretched chip rectangle.
+- **Built-In Usage & Quota Dashboard Sub-Page (v1.3.2)**: Adds a configurable local dashboard entry inside the Control Center (3-finger sheet & `Settings → Client Settings`) backed by a horizontal native sub-page and an **isolated secondary `WebView`** (keeps the main session alive, injects no main-site scripts, automatically persists auth cookies, and strips `?token=` query parameters before saving to `SharedPreferences` — zero hardcoded private URLs or secrets).
+- **Two-Row File Preview Toolbar with Auto-Wrapping Paths (v1.3.2)**: Unwraps cramped file preview paths onto a dedicated full-width wrapping row across all file types (`.md`, source code, JSON, binaries, etc.), while keeping `Preview | Raw` on the left and enlarged action icons aligned flush right on Row 2.
+- **Remote Control Host List Safety Polish (v1.3.2)**: Visually separates the top Refresh pill from padded host cards and guards the Delete button with a Material 3 confirmation modal to prevent accidental host removal.
 - **Full Remote Control Mode Compatibility (v1.3.1)**: Uses all-frames `document_start` script injection and cross-frame `postMessage` synchronization so **Remote Control** workspaces receive the exact same Touch Comfort sizing, 3-card `Add Context` upload grid, edge-swipe back navigation, self-healing feedback-icon hiding with cross-frame top-bar spacing balance, and jitter-free Home list scrolling.
 - **Modern App Icon & Polished Splash Screen**: Features a cobalt-to-indigo gradient icon with a frosted-white levitating ribbon `A` centered strictly inside Android's `66dp` adaptive safe zone, paired with a crisp monochrome status-bar notification icon (`ic_stat_antigravity`) and clip-free breathing splash animation.
 - **Dual-Mode Material 3 Control Center (100% Hidden Until Needed)**:

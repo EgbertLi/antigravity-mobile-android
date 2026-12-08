@@ -2650,6 +2650,15 @@ object WebBridgeScript {
                         '  min-height: 22px !important;' +
                         '  flex-shrink: 0 !important;' +
                         '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="composer-send"] [data-ag-stop-dot="1"] {' +
+                        '  width: 12px !important;' +
+                        '  height: 12px !important;' +
+                        '  min-width: 12px !important;' +
+                        '  min-height: 12px !important;' +
+                        '  border-radius: 2.5px !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '  margin: 0 !important;' +
+                        '}' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="composer-send"] mat-icon,' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="composer-send"] .material-icons,' +
                         'html[data-ag-touch-enabled="1"] [data-ag-touch="composer-send"] [class*="material-symbols"],' +
@@ -2891,12 +2900,241 @@ object WebBridgeScript {
                         '  gap: 6px !important;' +
                         '  align-items: center !important;' +
                         '  flex-shrink: 0 !important;' +
+                        '}' +
+                        /* Ask-Question Floating Prompt Card (Header controls separation + 2-row Footer + crisp Skip/Submit) */
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="aq-nav"],' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="aq-toggle"],' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="aq-close"],' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-touch="aq-mic"] {' +
+                        '  display: inline-flex !important;' +
+                        '  align-items: center !important;' +
+                        '  justify-content: center !important;' +
+                        '  padding: 0 !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '  line-height: 1 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="collapsed"] [data-ag-aq-header="1"] {' +
+                        '  flex-wrap: nowrap !important;' +
+                        '  align-items: center !important;' +
+                        '  gap: 6px !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="collapsed"] [data-ag-aq-controls="1"] {' +
+                        '  display: inline-flex !important;' +
+                        '  align-items: center !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '  gap: 2px !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="collapsed"] [data-ag-aq-title="1"] {' +
+                        '  min-width: 0 !important;' +
+                        '  flex: 1 1 auto !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="collapsed"] [data-ag-touch="aq-nav"] {' +
+                        '  width: 28px !important;' +
+                        '  height: 28px !important;' +
+                        '  min-width: 28px !important;' +
+                        '  min-height: 28px !important;' +
+                        '  border-radius: 7px !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="collapsed"] [data-ag-touch="aq-nav"] svg {' +
+                        '  width: 15px !important;' +
+                        '  height: 15px !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="collapsed"] [data-ag-touch="aq-toggle"] {' +
+                        '  width: 30px !important;' +
+                        '  height: 30px !important;' +
+                        '  min-width: 30px !important;' +
+                        '  min-height: 30px !important;' +
+                        '  border-radius: 8px !important;' +
+                        '  background-color: rgba(128, 128, 128, 0.14) !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="collapsed"] [data-ag-touch="aq-toggle"] svg {' +
+                        '  width: 16px !important;' +
+                        '  height: 16px !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="collapsed"] [data-ag-touch="aq-toggle"][data-ag-aq-after-nav="1"] {' +
+                        '  margin-left: 6px !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="collapsed"] [data-ag-touch="aq-close"] {' +
+                        '  width: 30px !important;' +
+                        '  height: 30px !important;' +
+                        '  min-width: 30px !important;' +
+                        '  min-height: 30px !important;' +
+                        '  border-radius: 8px !important;' +
+                        '  background-color: rgba(128, 128, 128, 0.14) !important;' +
+                        '  margin-left: 8px !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="collapsed"] [data-ag-touch="aq-close"] svg {' +
+                        '  width: 16px !important;' +
+                        '  height: 16px !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-aq-header="1"] {' +
+                        '  display: flex !important;' +
+                        '  flex-wrap: wrap !important;' +
+                        '  align-items: center !important;' +
+                        '  row-gap: 6px !important;' +
+                        '  height: auto !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-aq-controls="1"] {' +
+                        '  order: -1 !important;' +
+                        '  flex: 1 0 100% !important;' +
+                        '  width: 100% !important;' +
+                        '  display: flex !important;' +
+                        '  align-items: center !important;' +
+                        '  justify-content: flex-end !important;' +
+                        '  gap: 4px !important;' +
+                        '  margin-left: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-aq-title="1"] {' +
+                        '  order: 2 !important;' +
+                        '  flex: 1 0 100% !important;' +
+                        '  width: 100% !important;' +
+                        '  min-width: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-aq-header="1"] > :not([data-ag-aq-controls="1"]) {' +
+                        '  min-width: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-touch="aq-nav"] {' +
+                        '  width: 30px !important;' +
+                        '  height: 30px !important;' +
+                        '  min-width: 30px !important;' +
+                        '  min-height: 30px !important;' +
+                        '  border-radius: 8px !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-touch="aq-nav"] svg {' +
+                        '  width: 16px !important;' +
+                        '  height: 16px !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-touch="aq-toggle"] {' +
+                        '  width: 32px !important;' +
+                        '  height: 32px !important;' +
+                        '  min-width: 32px !important;' +
+                        '  min-height: 32px !important;' +
+                        '  border-radius: 8px !important;' +
+                        '  background-color: rgba(128, 128, 128, 0.14) !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-touch="aq-toggle"] svg {' +
+                        '  width: 17px !important;' +
+                        '  height: 17px !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-touch="aq-toggle"][data-ag-aq-after-nav="1"] {' +
+                        '  margin-left: 6px !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-touch="aq-close"] {' +
+                        '  width: 32px !important;' +
+                        '  height: 32px !important;' +
+                        '  min-width: 32px !important;' +
+                        '  min-height: 32px !important;' +
+                        '  border-radius: 8px !important;' +
+                        '  background-color: rgba(128, 128, 128, 0.14) !important;' +
+                        '  margin-left: 8px !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-state="expanded"] [data-ag-touch="aq-close"] svg {' +
+                        '  width: 17px !important;' +
+                        '  height: 17px !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-aq-footer="1"] {' +
+                        '  display: flex !important;' +
+                        '  flex-wrap: wrap !important;' +
+                        '  align-items: center !important;' +
+                        '  row-gap: 10px !important;' +
+                        '  column-gap: 8px !important;' +
+                        '  height: auto !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-aq-other="1"] {' +
+                        '  flex: 1 0 100% !important;' +
+                        '  width: 100% !important;' +
+                        '  min-width: 0 !important;' +
+                        '  display: flex !important;' +
+                        '  align-items: center !important;' +
+                        '  gap: 8px !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-aq-other-input="1"] {' +
+                        '  flex: 1 1 calc(100% - 96px) !important;' +
+                        '  min-width: 140px !important;' +
+                        '  max-width: 100% !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-aq-actions="1"] {' +
+                        '  flex: 1 0 100% !important;' +
+                        '  width: 100% !important;' +
+                        '  display: flex !important;' +
+                        '  align-items: center !important;' +
+                        '  justify-content: flex-end !important;' +
+                        '  gap: 10px !important;' +
+                        '  margin-left: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-aq-push-right="1"] {' +
+                        '  margin-left: auto !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-aq-actions="1"] [data-ag-touch="aq-mic"] {' +
+                        '  margin-right: auto !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-touch="aq-mic"] {' +
+                        '  width: 32px !important;' +
+                        '  height: 32px !important;' +
+                        '  min-width: 32px !important;' +
+                        '  min-height: 32px !important;' +
+                        '  border-radius: 9999px !important;' +
+                        '  background-color: rgba(128, 128, 128, 0.14) !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-touch="aq-mic"] svg {' +
+                        '  width: 17px !important;' +
+                        '  height: 17px !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-touch="aq-skip"] {' +
+                        '  width: auto !important;' +
+                        '  min-width: 60px !important;' +
+                        '  height: 34px !important;' +
+                        '  min-height: 34px !important;' +
+                        '  padding: 0 14px !important;' +
+                        '  border-radius: 9999px !important;' +
+                        '  display: inline-flex !important;' +
+                        '  align-items: center !important;' +
+                        '  justify-content: center !important;' +
+                        '  white-space: nowrap !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '  font-size: 13.5px !important;' +
+                        '  line-height: 1 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-touch="aq-submit"] {' +
+                        '  width: auto !important;' +
+                        '  min-width: 76px !important;' +
+                        '  height: 34px !important;' +
+                        '  min-height: 34px !important;' +
+                        '  padding: 0 16px !important;' +
+                        '  border-radius: 9999px !important;' +
+                        '  display: inline-flex !important;' +
+                        '  align-items: center !important;' +
+                        '  justify-content: center !important;' +
+                        '  gap: 5px !important;' +
+                        '  white-space: nowrap !important;' +
+                        '  flex-shrink: 0 !important;' +
+                        '  font-size: 13.5px !important;' +
+                        '  font-weight: 500 !important;' +
+                        '  line-height: 1 !important;' +
+                        '}' +
+                        'html[data-ag-touch-enabled="1"] [data-ag-aq-card="1"] [data-ag-touch="aq-submit"] svg {' +
+                        '  width: 15px !important;' +
+                        '  height: 15px !important;' +
+                        '  flex-shrink: 0 !important;' +
                         '}';
                     (document.head || document.documentElement).appendChild(style);
                 }
 
                 function clearTouchTags() {
-                    var attrs = ['data-ag-touch', 'data-ag-touch-slop', 'data-ag-touch-rel', 'data-ag-touch-flex', 'data-ag-touch-wrap', 'data-ag-touch-row'];
+                    var attrs = [
+                        'data-ag-touch', 'data-ag-touch-slop', 'data-ag-touch-rel', 'data-ag-touch-flex',
+                        'data-ag-touch-wrap', 'data-ag-touch-row', 'data-ag-stop-dot',
+                        'data-ag-aq-card', 'data-ag-aq-state', 'data-ag-aq-header', 'data-ag-aq-controls',
+                        'data-ag-aq-title', 'data-ag-aq-after-nav', 'data-ag-aq-footer', 'data-ag-aq-other',
+                        'data-ag-aq-other-input', 'data-ag-aq-actions', 'data-ag-aq-push-right'
+                    ];
                     for (var i = 0; i < attrs.length; i++) {
                         try {
                             var els = document.querySelectorAll('[' + attrs[i] + ']');
@@ -3004,13 +3242,35 @@ object WebBridgeScript {
                     return parts.join(' ').replace(/\s+/g, ' ').trim();
                 }
 
+                function findPureCssStopDot(el) {
+                    if (!el || !el.querySelectorAll) return null;
+                    if (getVisibleLabelText(el).length > 0) return null;
+                    try {
+                        var nodes = el.querySelectorAll('div, span');
+                        for (var i = 0; i < nodes.length && i < 4; i++) {
+                            var n = nodes[i];
+                            if (isVisuallyHiddenNode(n)) continue;
+                            var nr = n.getBoundingClientRect();
+                            if (nr.width >= 6 && nr.width <= 24 && nr.height >= 6 && nr.height <= 24) {
+                                var ncs = window.getComputedStyle(n);
+                                var bg = (ncs && ncs.backgroundColor) || '';
+                                if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') {
+                                    return n;
+                                }
+                            }
+                        }
+                    } catch (e) {}
+                    return null;
+                }
+
                 function hasVisualIcon(el) {
                     if (el.querySelector && el.querySelector('svg, mat-icon, .material-icons, [class*="material-symbols"], [class*="google-symbols"], [class*="icon"]')) {
                         return true;
                     }
                     if (isIconFontElement(el)) return true;
                     var t = getVisibleLabelText(el);
-                    return /^[+×✕x←→↑↓⋮⋯▾▸≡⚙]$/i.test(t);
+                    if (/^[+×✕x←→↑↓⋮⋯▾▸≡⚙]$/i.test(t)) return true;
+                    return Boolean(findPureCssStopDot(el));
                 }
 
                 function isIconOnlyButton(el, rect) {
@@ -3028,7 +3288,11 @@ object WebBridgeScript {
                     'queued-icon': 1,
                     'approval-chevron': 1,
                     'sidebar-icon': 1,
-                    'dialog-close': 1
+                    'dialog-close': 1,
+                    'aq-nav': 1,
+                    'aq-toggle': 1,
+                    'aq-close': 1,
+                    'aq-mic': 1
                 };
 
                 var scanGen = 0;
@@ -3079,6 +3343,513 @@ object WebBridgeScript {
                 var permissionContextRe = /(permission|approve|allow|run command|terminal|authorization|confirm|trust|consent|权限|审批|授权|确认执行|允许运行)/i;
                 var closeActionRe = /\b(close|dismiss)\b|关闭/i;
 
+                function scanAskQuestionCards(vw) {
+                    try {
+                        var vh = (document.documentElement && document.documentElement.clientHeight) || window.innerHeight || 800;
+
+                        function markAqAttr(el, attr, val) {
+                            if (!el) return;
+                            el.__agAqGen = scanGen;
+                            setAttrIfDiff(el, attr, val);
+                        }
+
+                        var mainComposerInput = null;
+                        var allInputs = document.querySelectorAll('textarea, [contenteditable="true"]');
+                        var maxCompBottom = -Infinity;
+                        for (var ai = 0; ai < allInputs.length; ai++) {
+                            var aInp = allInputs[ai];
+                            if (!isElVisible(aInp) || isInsideProjectSettings(aInp)) continue;
+                            if (aInp.closest && aInp.closest('[role="dialog"], [role="menu"]')) continue;
+                            var aMeta = [
+                                aInp.getAttribute('placeholder') || '',
+                                aInp.getAttribute('aria-placeholder') || '',
+                                aInp.getAttribute('aria-label') || ''
+                            ].join(' ');
+                            if (/ask anything|@ to mention|\/ for actions/i.test(aMeta)) {
+                                mainComposerInput = aInp;
+                                break;
+                            }
+                            var aR = aInp.getBoundingClientRect();
+                            if (aR.bottom >= vh - 180 && aR.bottom > maxCompBottom) {
+                                maxCompBottom = aR.bottom;
+                                mainComposerInput = aInp;
+                            }
+                        }
+
+                        function containsMainComposer(el) {
+                            return Boolean(mainComposerInput && el && el.contains && el.contains(mainComposerInput));
+                        }
+
+                        function isStrictSubmitBtnNode(b) {
+                            return /^(submit|提交)$/i.test(getVisibleLabelText(b));
+                        }
+
+                        function isSubmitBtnNode(b) {
+                            var t = getVisibleLabelText(b).replace(/[↵⏎↩\s]+/g, ' ').trim();
+                            return /^(submit|continue|next|提交|继续|下一步)$/i.test(t);
+                        }
+
+                        function isSkipBtnNode(b) {
+                            return /^(skip|跳过)$/i.test(getVisibleLabelText(b));
+                        }
+
+                        function isOtherInputNode(inp) {
+                            if (!inp || !isElVisible(inp) || inp === mainComposerInput) return false;
+                            var meta = [
+                                inp.getAttribute('placeholder') || '',
+                                inp.getAttribute('aria-placeholder') || '',
+                                inp.getAttribute('aria-label') || ''
+                            ].join(' ');
+                            if (/ask anything|@ to mention|\/ for actions/i.test(meta)) return false;
+                            return true;
+                        }
+
+                        function hasSubmitOrOtherInside(el) {
+                            if (!el || !el.querySelectorAll) return false;
+                            var btns = el.querySelectorAll('button, [role="button"]');
+                            for (var i = 0; i < btns.length; i++) {
+                                if (isElVisible(btns[i]) && (isSubmitBtnNode(btns[i]) || isSkipBtnNode(btns[i]))) return true;
+                            }
+                            var inps = el.querySelectorAll('input, textarea, [contenteditable="true"]');
+                            for (var j = 0; j < inps.length; j++) {
+                                if (isOtherInputNode(inps[j])) return true;
+                            }
+                            return false;
+                        }
+
+                        function hasVisibleCardChrome(el) {
+                            try {
+                                var cs = window.getComputedStyle(el);
+                                if (!cs) return false;
+                                var br = parseFloat(cs.borderTopLeftRadius || '0') || 0;
+                                var bg = cs.backgroundColor || '';
+                                var bw = parseFloat(cs.borderTopWidth || '0') || 0;
+                                return br >= 8 && ((bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') || bw >= 0.5);
+                            } catch (e) {
+                                return false;
+                            }
+                        }
+
+                        function getVisibleKids(el) {
+                            var out = [];
+                            var kids = (el && el.children) || [];
+                            for (var i = 0; i < kids.length; i++) {
+                                if (isElVisible(kids[i])) out.push(kids[i]);
+                            }
+                            return out;
+                        }
+
+                        var aqCards = [];
+                        var aqHeaders = [];
+                        function addAqCard(cardEl, hdrEl) {
+                            if (!cardEl || aqCards.indexOf(cardEl) !== -1) return;
+                            aqCards.push(cardEl);
+                            aqHeaders.push(hdrEl || null);
+                        }
+
+                        // Signal 1: Multi-question pager (1/2, 2/2)
+                        var pagerRe = /^(\d+)\s*\/\s*(\d+)$/;
+                        var pagerEls = document.querySelectorAll('span, div, p');
+                        for (var pi = 0; pi < pagerEls.length; pi++) {
+                            var pEl = pagerEls[pi];
+                            if (pEl.childElementCount > 1 || !isElVisible(pEl) || isInsideProjectSettings(pEl)) continue;
+                            if (pEl.closest && pEl.closest('code, pre, article, blockquote, header, nav, [role="menu"], [role="listbox"]')) continue;
+                            var pm = (pEl.textContent || '').trim().match(pagerRe);
+                            if (!pm) continue;
+                            var curNum = parseInt(pm[1], 10);
+                            var totNum = parseInt(pm[2], 10);
+                            if (curNum < 1 || totNum < 1 || curNum > totNum || totNum > 30) continue;
+
+                            var hdr = null;
+                            var curH = pEl.parentElement;
+                            for (var hd = 0; hd < 5 && curH && curH !== document.body; hd++) {
+                                if (containsMainComposer(curH)) break;
+                                var hr = curH.getBoundingClientRect();
+                                if (hr.width >= vw * 0.55 && hr.height <= 180) {
+                                    var hBtns = curH.querySelectorAll('button, [role="button"]');
+                                    var hIconCount = 0;
+                                    for (var hb = 0; hb < hBtns.length; hb++) {
+                                        var hbr = hBtns[hb].getBoundingClientRect();
+                                        if (isElVisible(hBtns[hb]) && isIconOnlyButton(hBtns[hb], hbr)) {
+                                            hIconCount++;
+                                        }
+                                    }
+                                    if (hIconCount >= 3) {
+                                        hdr = curH;
+                                        break;
+                                    }
+                                }
+                                curH = curH.parentElement;
+                            }
+                            if (!hdr) continue;
+
+                            var chosenCard = hdr;
+                            var cand = hdr.parentElement;
+                            for (var cd = 0; cd < 5 && cand && cand !== document.body; cd++) {
+                                var cTag = (cand.tagName || '').toUpperCase();
+                                if (cTag === 'MAIN' || containsMainComposer(cand)) break;
+                                if (cand.querySelector && cand.querySelector('article, pre')) break;
+                                var cr = cand.getBoundingClientRect();
+                                if (cr.width >= vw * 0.65 && cr.height <= vh * 0.88) {
+                                    var candHasExp = hasSubmitOrOtherInside(cand);
+                                    if (candHasExp) {
+                                        chosenCard = cand;
+                                        if (hasVisibleCardChrome(cand)) break;
+                                    } else if (!hasSubmitOrOtherInside(chosenCard) && cr.height <= 96) {
+                                        chosenCard = cand;
+                                        if (hasVisibleCardChrome(cand)) break;
+                                    }
+                                }
+                                cand = cand.parentElement;
+                            }
+                            addAqCard(chosenCard, hdr);
+                        }
+
+                        // Signal 2: Expanded card with Submit + (Skip or Other input) — covers single-question cards without 1/2
+                        var allPageBtns = document.querySelectorAll('button, [role="button"]');
+                        for (var si = 0; si < allPageBtns.length; si++) {
+                            var sBtn = allPageBtns[si];
+                            if (!isElVisible(sBtn) || isInsideProjectSettings(sBtn)) continue;
+                            if (sBtn.closest && sBtn.closest('header, nav, [role="menu"], [role="listbox"]')) continue;
+                            if (!isStrictSubmitBtnNode(sBtn)) continue;
+
+                            var sCand = sBtn.parentElement;
+                            for (var sd = 0; sd < 6 && sCand && sCand !== document.body; sd++) {
+                                var sTag = (sCand.tagName || '').toUpperCase();
+                                if (sTag === 'MAIN' || containsMainComposer(sCand)) break;
+                                var alreadyMatched = false;
+                                for (var ex = 0; ex < aqCards.length; ex++) {
+                                    if (aqCards[ex] === sCand || aqCards[ex].contains(sCand) || sCand.contains(aqCards[ex])) {
+                                        alreadyMatched = true;
+                                        break;
+                                    }
+                                }
+                                if (alreadyMatched) break;
+
+                                var scr = sCand.getBoundingClientRect();
+                                if (scr.width >= vw * 0.65 && scr.height >= 90 && scr.height <= vh * 0.88) {
+                                    var hasSkipOrOther = false;
+                                    var subBtns = sCand.querySelectorAll('button, [role="button"]');
+                                    var topIconCount = 0;
+                                    for (var sb2 = 0; sb2 < subBtns.length; sb2++) {
+                                        var b2 = subBtns[sb2];
+                                        if (!isElVisible(b2)) continue;
+                                        if (isSkipBtnNode(b2)) hasSkipOrOther = true;
+                                        var b2r = b2.getBoundingClientRect();
+                                        if (b2r.top <= scr.top + 96 && isIconOnlyButton(b2, b2r)) {
+                                            topIconCount++;
+                                        }
+                                    }
+                                    if (!hasSkipOrOther) {
+                                        var subInps = sCand.querySelectorAll('input, textarea, [contenteditable="true"]');
+                                        for (var si2 = 0; si2 < subInps.length; si2++) {
+                                            if (isOtherInputNode(subInps[si2])) {
+                                                hasSkipOrOther = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if (hasSkipOrOther && topIconCount >= 2) {
+                                        addAqCard(sCand, null);
+                                        break;
+                                    }
+                                }
+                                sCand = sCand.parentElement;
+                            }
+                        }
+
+                        // Signal 3: Collapsed single-question card directly above main composer (no 1/2 pager)
+                        if (aqCards.length === 0 && mainComposerInput) {
+                            var compWalk = mainComposerInput.parentElement;
+                            for (var cw = 0; cw < 5 && compWalk && compWalk !== document.body; cw++) {
+                                var cwr = compWalk.getBoundingClientRect();
+                                if (cwr.width >= vw * 0.65 && cwr.height >= 44 && cwr.height <= 220) {
+                                    var prev = compWalk.previousElementSibling;
+                                    while (prev && !isElVisible(prev)) {
+                                        prev = prev.previousElementSibling;
+                                    }
+                                    if (prev && !isInsideProjectSettings(prev) && !containsMainComposer(prev)) {
+                                        var pvr = prev.getBoundingClientRect();
+                                        var pvTxt = (prev.textContent || '').trim();
+                                        if (pvr.width >= vw * 0.65 && pvr.height >= 32 && pvr.height <= 92 &&
+                                            Math.abs(cwr.top - pvr.bottom) <= 28 &&
+                                            !/queued\s+messages|排队消息|tasks?\s+running/i.test(pvTxt)
+                                        ) {
+                                            var pvBtns = prev.querySelectorAll('button, [role="button"]');
+                                            var rightIcons = 0;
+                                            var hasAqMeta = false;
+                                            for (var pb = 0; pb < pvBtns.length; pb++) {
+                                                var pbb = pvBtns[pb];
+                                                if (!isElVisible(pbb)) continue;
+                                                var pbbr = pbb.getBoundingClientRect();
+                                                if (isIconOnlyButton(pbb, pbbr) && pbbr.left >= pvr.left + pvr.width * 0.5) {
+                                                    rightIcons++;
+                                                    var pba = (pbb.getAttribute('aria-label') || '') + ' ' + (pbb.getAttribute('title') || '');
+                                                    if (/expand|collapse|close|dismiss|question|展开|收起|关闭/i.test(pba)) {
+                                                        hasAqMeta = true;
+                                                    }
+                                                }
+                                            }
+                                            if (rightIcons >= 2 && (hasAqMeta || /^\d+\.\s/.test(pvTxt))) {
+                                                addAqCard(prev, null);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                compWalk = compWalk.parentElement;
+                            }
+                        }
+
+                        // Tag each detected ask_question card
+                        for (var ci = 0; ci < aqCards.length; ci++) {
+                            var card = aqCards[ci];
+                            var cardRect = card.getBoundingClientRect();
+                            var isExpanded = cardRect.height > 110 || hasSubmitOrOtherInside(card);
+                            markAqAttr(card, 'data-ag-aq-card', '1');
+                            markAqAttr(card, 'data-ag-aq-state', isExpanded ? 'expanded' : 'collapsed');
+
+                            // 1) Header row & controls
+                            var headerRow = aqHeaders[ci];
+                            if (!headerRow || !card.contains(headerRow)) {
+                                if (!isExpanded) {
+                                    // Collapsed bar: pick inner row containing >= 2 icons (or card itself)
+                                    var cBtns = card.querySelectorAll('button, [role="button"]');
+                                    for (var cb = 0; cb < cBtns.length; cb++) {
+                                        var cr0 = cBtns[cb].getBoundingClientRect();
+                                        if (isElVisible(cBtns[cb]) && isIconOnlyButton(cBtns[cb], cr0) && cr0.left >= cardRect.left + cardRect.width * 0.35) {
+                                            var hTry = cBtns[cb].parentElement;
+                                            for (var ht = 0; ht < 4 && hTry && card.contains(hTry); ht++) {
+                                                var htr = hTry.getBoundingClientRect();
+                                                if (htr.width >= cardRect.width * 0.7 && htr.height <= 92 &&
+                                                    getVisibleLabelText(hTry).length >= 2
+                                                ) {
+                                                    headerRow = hTry;
+                                                }
+                                                if (hTry === card) break;
+                                                hTry = hTry.parentElement;
+                                            }
+                                            break;
+                                        }
+                                    }
+                                    if (!headerRow) headerRow = card;
+                                } else {
+                                    // Expanded card without 1/2: locate topmost row holding >= 2 right-side icons + title
+                                    var tBtns = card.querySelectorAll('button, [role="button"]');
+                                    var topRightBtn = null;
+                                    var topBtnY = Infinity;
+                                    for (var tb = 0; tb < tBtns.length; tb++) {
+                                        var tbr = tBtns[tb].getBoundingClientRect();
+                                        if (isElVisible(tBtns[tb]) && isIconOnlyButton(tBtns[tb], tbr) &&
+                                            tbr.top <= cardRect.top + 96 && tbr.left >= cardRect.left + cardRect.width * 0.35
+                                        ) {
+                                            if (tbr.top < topBtnY) {
+                                                topBtnY = tbr.top;
+                                                topRightBtn = tBtns[tb];
+                                            }
+                                        }
+                                    }
+                                    if (topRightBtn) {
+                                        var walkH = topRightBtn.parentElement;
+                                        for (var wh = 0; wh < 5 && walkH && walkH !== card; wh++) {
+                                            var whr = walkH.getBoundingClientRect();
+                                            if (whr.width >= cardRect.width * 0.7 && whr.height <= 180 &&
+                                                !hasSubmitOrOtherInside(walkH) && getVisibleLabelText(walkH).length >= 2
+                                            ) {
+                                                headerRow = walkH;
+                                                break;
+                                            }
+                                            walkH = walkH.parentElement;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (headerRow) {
+                                var hdrRect = headerRow.getBoundingClientRect();
+                                var allHdrBtns = headerRow.querySelectorAll('button, [role="button"]');
+                                var ctrlBtns = [];
+                                for (var hbi = 0; hbi < allHdrBtns.length; hbi++) {
+                                    var hbtn = allHdrBtns[hbi];
+                                    if (!isElVisible(hbtn)) continue;
+                                    var hbr = hbtn.getBoundingClientRect();
+                                    if (hbr.top <= hdrRect.top + 96 && hbr.left >= hdrRect.left + hdrRect.width * 0.32 && isIconOnlyButton(hbtn, hbr)) {
+                                        ctrlBtns.push({ el: hbtn, left: hbr.left });
+                                    }
+                                }
+                                ctrlBtns.sort(function(a, b) { return a.left - b.left; });
+
+                                if (ctrlBtns.length >= 2) {
+                                    var closeBtn = ctrlBtns[ctrlBtns.length - 1].el;
+                                    var toggleBtn = ctrlBtns[ctrlBtns.length - 2].el;
+                                    markTouch(closeBtn, 'aq-close', false);
+                                    markTouch(toggleBtn, 'aq-toggle', false);
+                                    if (ctrlBtns.length >= 3) {
+                                        markAqAttr(toggleBtn, 'data-ag-aq-after-nav', '1');
+                                    }
+                                    for (var nb = 0; nb < ctrlBtns.length - 2; nb++) {
+                                        markTouch(ctrlBtns[nb].el, 'aq-nav', false);
+                                    }
+
+                                    markAqAttr(headerRow, 'data-ag-aq-header', '1');
+
+                                    var hKids = getVisibleKids(headerRow);
+                                    var controlsWrap = null;
+                                    for (var hk = 0; hk < hKids.length; hk++) {
+                                        if (hKids[hk].contains(toggleBtn) && hKids[hk].contains(closeBtn) &&
+                                            hKids[hk] !== closeBtn && getVisibleLabelText(hKids[hk]).length <= 16
+                                        ) {
+                                            controlsWrap = hKids[hk];
+                                            break;
+                                        }
+                                    }
+
+                                    if (controlsWrap && controlsWrap.contains(ctrlBtns[0].el)) {
+                                        markAqAttr(controlsWrap, 'data-ag-aq-controls', '1');
+                                        if (!isExpanded) {
+                                            for (var tk = 0; tk < hKids.length; tk++) {
+                                                if (hKids[tk] !== controlsWrap && getVisibleLabelText(hKids[tk]).length >= 2) {
+                                                    markAqAttr(hKids[tk], 'data-ag-aq-title', '1');
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        var firstCtrlEl = ctrlBtns[0].el;
+                                        for (var fc = 0; fc < hKids.length; fc++) {
+                                            if (hKids[fc] === firstCtrlEl || hKids[fc].contains(firstCtrlEl)) {
+                                                markAqAttr(hKids[fc], 'data-ag-aq-push-right', '1');
+                                                break;
+                                            }
+                                        }
+                                        for (var tc = 0; tc < hKids.length; tc++) {
+                                            var child = hKids[tc];
+                                            if (!child.contains(firstCtrlEl) && !child.contains(toggleBtn) &&
+                                                !child.contains(closeBtn) && getVisibleLabelText(child).length >= 2
+                                            ) {
+                                                markAqAttr(child, 'data-ag-aq-title', '1');
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2) Footer (Other + Mic + Skip + Submit) when expanded
+                            if (isExpanded) {
+                                var cardBtns = card.querySelectorAll('button, [role="button"]');
+                                var submitBtn = null;
+                                var skipBtn = null;
+                                for (var fbi = 0; fbi < cardBtns.length; fbi++) {
+                                    var fb = cardBtns[fbi];
+                                    if (!isElVisible(fb)) continue;
+                                    if (!submitBtn && isSubmitBtnNode(fb)) {
+                                        submitBtn = fb;
+                                    } else if (!skipBtn && isSkipBtnNode(fb)) {
+                                        skipBtn = fb;
+                                    }
+                                }
+
+                                var otherInput = null;
+                                var cardInps = card.querySelectorAll('input, textarea, [contenteditable="true"]');
+                                for (var fii = 0; fii < cardInps.length; fii++) {
+                                    if (isOtherInputNode(cardInps[fii])) {
+                                        otherInput = cardInps[fii];
+                                        break;
+                                    }
+                                }
+
+                                var micBtn = null;
+                                var otherRect = otherInput ? otherInput.getBoundingClientRect() : null;
+                                for (var mbi = 0; mbi < cardBtns.length; mbi++) {
+                                    var mb = cardBtns[mbi];
+                                    if (!isElVisible(mb) || mb === submitBtn || mb === skipBtn) continue;
+                                    if (headerRow && headerRow.contains(mb)) continue;
+                                    var mbr = mb.getBoundingClientRect();
+                                    if (isIconOnlyButton(mb, mbr) && mbr.top > cardRect.top + 80) {
+                                        if (!otherRect || Math.abs(mbr.top - otherRect.top) <= 48) {
+                                            micBtn = mb;
+                                            break;
+                                        }
+                                    }
+                                }
+
+                                if (submitBtn) markTouch(submitBtn, 'aq-submit', false);
+                                if (skipBtn) markTouch(skipBtn, 'aq-skip', false);
+                                if (micBtn) markTouch(micBtn, 'aq-mic', false);
+
+                                var footerTarget = otherInput || skipBtn;
+                                var primaryAction = submitBtn || skipBtn;
+                                var footerEl = null;
+                                if (primaryAction && footerTarget) {
+                                    var fWalk = primaryAction.parentElement;
+                                    for (var fd = 0; fd < 5 && fWalk && fWalk !== card; fd++) {
+                                        if (fWalk.contains(footerTarget)) {
+                                            var fwr = fWalk.getBoundingClientRect();
+                                            if (fwr.height <= 160 && fwr.width >= cardRect.width * 0.6) {
+                                                footerEl = fWalk;
+                                                break;
+                                            }
+                                        }
+                                        fWalk = fWalk.parentElement;
+                                    }
+                                }
+
+                                if (footerEl) {
+                                    markAqAttr(footerEl, 'data-ag-aq-footer', '1');
+                                    var fKids = getVisibleKids(footerEl);
+                                    var actionsWrap = null;
+                                    var otherWrap = null;
+                                    for (var fk = 0; fk < fKids.length; fk++) {
+                                        var fkEl = fKids[fk];
+                                        if (primaryAction && (fkEl === primaryAction || fkEl.contains(primaryAction)) &&
+                                            (!otherInput || !fkEl.contains(otherInput))
+                                        ) {
+                                            actionsWrap = fkEl;
+                                        } else if (otherInput && (fkEl === otherInput || fkEl.contains(otherInput)) &&
+                                            (!primaryAction || !fkEl.contains(primaryAction))
+                                        ) {
+                                            otherWrap = fkEl;
+                                        }
+                                    }
+
+                                    var hasActionsWrap = false;
+                                    if (actionsWrap && actionsWrap !== primaryAction &&
+                                        (!skipBtn || actionsWrap.contains(skipBtn)) &&
+                                        (!submitBtn || actionsWrap.contains(submitBtn))
+                                    ) {
+                                        markAqAttr(actionsWrap, 'data-ag-aq-actions', '1');
+                                        hasActionsWrap = true;
+                                    }
+
+                                    if (otherWrap) {
+                                        if (otherWrap !== otherInput && (!micBtn || otherWrap.contains(micBtn))) {
+                                            markAqAttr(otherWrap, 'data-ag-aq-other', '1');
+                                        } else {
+                                            markAqAttr(otherWrap, 'data-ag-aq-other-input', '1');
+                                        }
+                                    }
+
+                                    if (!hasActionsWrap) {
+                                        if (!otherWrap && otherInput) {
+                                            markAqAttr(otherInput, 'data-ag-aq-other-input', '1');
+                                        }
+                                        var firstAct = skipBtn || submitBtn;
+                                        if (firstAct) {
+                                            for (var fa = 0; fa < fKids.length; fa++) {
+                                                if (fKids[fa] === firstAct || fKids[fa].contains(firstAct)) {
+                                                    markAqAttr(fKids[fa], 'data-ag-aq-push-right', '1');
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e) {}
+                }
+
                 function scanAndTagTouchTargets() {
                     if (!touchEnabled || !document.body) return;
                     try {
@@ -3090,15 +3861,20 @@ object WebBridgeScript {
                         scanGen++;
                         var vw = (document.documentElement && document.documentElement.clientWidth) || window.innerWidth || 390;
 
+                        // 0. Ask-Question Floating Prompt Card (must run BEFORE Composer so Other/Submit/Mic are isolated)
+                        scanAskQuestionCards(vw);
+
                         // 1. Composer toolbar (attach image/file +, permission shield, mic, model chip, right-side Send/Stop)
                         var composerContainers = [];
                         var inputs = document.querySelectorAll('textarea, [contenteditable="true"]');
                         for (var i = 0; i < inputs.length; i++) {
                             var inp = inputs[i];
                             if (!isElVisible(inp) || isInsideProjectSettings(inp)) continue;
+                            if (inp.closest && inp.closest('[data-ag-aq-card="1"]')) continue;
                             var p = inp.parentElement;
                             var chosen = null;
                             for (var d = 0; d < 6 && p && p !== document.body; d++) {
+                                if (p.querySelector && p.querySelector('[data-ag-aq-card="1"]')) break;
                                 var pr = p.getBoundingClientRect();
                                 if (pr.width >= vw * 0.55 && pr.height >= 44 && pr.height <= 420) {
                                     if (p.querySelector('button, [role="button"]')) {
@@ -3123,7 +3899,7 @@ object WebBridgeScript {
                             for (var cb = 0; cb < compBtns.length; cb++) {
                                 var b = compBtns[cb];
                                 if (!isElVisible(b) || isFormToggle(b) || isAvatarOrProfileButton(b)) continue;
-                                if (b.closest && b.closest('[role="menu"], [role="listbox"]')) continue;
+                                if (b.closest && b.closest('[role="menu"], [role="listbox"], [data-ag-aq-card="1"]')) continue;
                                 var br = b.getBoundingClientRect();
                                 if (br.width < 12 || br.height < 12 || br.height > 68) continue;
                                 compBtnList.push({ el: b, rect: br });
@@ -3145,8 +3921,13 @@ object WebBridgeScript {
                                     getVisibleLabelText(el)
                                 ].join(' ');
 
-                                if (sendBtnRe.test(meta) || el === rightmostIcon) {
+                                if ((sendBtnRe.test(meta) && isIconOnlyButton(el, br2)) || el === rightmostIcon) {
                                     markTouch(el, 'composer-send', true);
+                                    var stopDot = findPureCssStopDot(el);
+                                    if (stopDot) {
+                                        stopDot.__agAqGen = scanGen;
+                                        setAttrIfDiff(stopDot, 'data-ag-stop-dot', '1');
+                                    }
                                 } else if (isIconOnlyButton(el, br2)) {
                                     markTouch(el, 'composer-icon', true);
                                 } else if (br2.height <= (el.getAttribute('data-ag-touch') === 'composer-chip' ? 70 : 56) && br2.width <= 260) {
@@ -3261,7 +4042,7 @@ object WebBridgeScript {
                             var ab = allBtns[a];
                             if (!isElVisible(ab) || isFormToggle(ab) || isInsideProjectSettings(ab) || isAvatarOrProfileButton(ab)) continue;
                             if (ab.__agTouchGen === scanGen) continue;
-                            if (ab.closest && ab.closest('[role="menu"], [role="listbox"]')) continue;
+                            if (ab.closest && ab.closest('[role="menu"], [role="listbox"], [data-ag-aq-card="1"]')) continue;
 
                             var ar = ab.getBoundingClientRect();
                             if (ar.width < 28 || ar.height < 20 || ar.height > 64 || ar.width > vw * 0.92) continue;
@@ -3339,7 +4120,7 @@ object WebBridgeScript {
                                 var sel = sEls[se];
                                 if (!isElVisible(sel) || isFormToggle(sel) || isInsideProjectSettings(sel) || isAvatarOrProfileButton(sel)) continue;
                                 if (sel.__agTouchGen === scanGen) continue;
-                                if (sel.closest && sel.closest('[role="dialog"], [role="menu"], [role="listbox"]')) continue;
+                                if (sel.closest && sel.closest('[role="dialog"], [role="menu"], [role="listbox"], [data-ag-aq-card="1"]')) continue;
 
                                 var ser = sel.getBoundingClientRect();
                                 var maxRowH = sel.getAttribute('data-ag-touch') === 'sidebar-row' ? 120 : 48;
@@ -3384,6 +4165,7 @@ object WebBridgeScript {
                         for (var dl = 0; dl < dlgs.length; dl++) {
                             var dlg = dlgs[dl];
                             if (!isElVisible(dlg) || isInsideProjectSettings(dlg)) continue;
+                            if (dlg.getAttribute('data-ag-aq-card') === '1' || (dlg.closest && dlg.closest('[data-ag-aq-card="1"]'))) continue;
                             var dRect = dlg.getBoundingClientRect();
                             var dBtns = dlg.querySelectorAll('button, [role="button"]');
                             for (var db = 0; db < dBtns.length; db++) {
@@ -3477,6 +4259,20 @@ object WebBridgeScript {
                         for (var sr = 0; sr < staleRows.length; sr++) {
                             if (staleRows[sr].__agTouchRowGen !== scanGen) {
                                 staleRows[sr].removeAttribute('data-ag-touch-row');
+                            }
+                        }
+                        var aqAttrList = [
+                            'data-ag-stop-dot', 'data-ag-aq-card', 'data-ag-aq-state', 'data-ag-aq-header',
+                            'data-ag-aq-controls', 'data-ag-aq-title', 'data-ag-aq-after-nav', 'data-ag-aq-footer',
+                            'data-ag-aq-other', 'data-ag-aq-other-input', 'data-ag-aq-actions', 'data-ag-aq-push-right'
+                        ];
+                        for (var aa = 0; aa < aqAttrList.length; aa++) {
+                            var attrName = aqAttrList[aa];
+                            var staleAq = document.querySelectorAll('[' + attrName + ']');
+                            for (var sa = 0; sa < staleAq.length; sa++) {
+                                if (staleAq[sa].__agAqGen !== scanGen) {
+                                    staleAq[sa].removeAttribute(attrName);
+                                }
                             }
                         }
                     } catch (e) {}
