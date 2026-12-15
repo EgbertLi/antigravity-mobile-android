@@ -1540,25 +1540,30 @@ class MainActivity : ComponentActivity() {
         url: String?,
         userAgent: String?,
         contentDisposition: String?,
-        mimeType: String?
+        mimeType: String?,
+        preferredFilename: String? = null
     ) {
         if (url.isNullOrBlank()) return
         val safeMime = mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
-        val guessedName = sanitizeFileName(URLUtil.guessFileName(url, contentDisposition, safeMime))
+        val guessedName = sanitizeFileName(
+            preferredFilename?.takeIf { it.isNotBlank() }
+                ?: URLUtil.guessFileName(url, contentDisposition, safeMime)
+        )
+        val effectiveMime = inferMimeType(guessedName, safeMime)
 
         when {
             url.startsWith("blob:") -> {
                 val jsCall = "window.__agDownloadBlob && window.__agDownloadBlob(" +
-                    "${JSONObject.quote(url)}, ${JSONObject.quote(guessedName)}, ${JSONObject.quote(safeMime)});"
+                    "${JSONObject.quote(url)}, ${JSONObject.quote(guessedName)}, ${JSONObject.quote(effectiveMime)});"
                 webView.evaluateJavascript(jsCall, null)
             }
             url.startsWith("data:") -> {
-                saveBase64DataUrlAsync(url, guessedName, safeMime)
+                saveBase64DataUrlAsync(url, guessedName, effectiveMime)
             }
             url.startsWith("http://") || url.startsWith("https://") -> {
                 try {
                     val request = DownloadManager.Request(Uri.parse(url)).apply {
-                        setMimeType(safeMime)
+                        setMimeType(effectiveMime)
                         val cookies = CookieManager.getInstance().getCookie(url)
                         if (!cookies.isNullOrBlank()) {
                             addRequestHeader("Cookie", cookies)
@@ -1753,6 +1758,26 @@ class MainActivity : ComponentActivity() {
                 filename = filename ?: "antigravity_download",
                 mimeType = mimeType ?: "application/octet-stream"
             )
+        }
+
+        @JavascriptInterface
+        fun downloadHttpFile(url: String?, filename: String?, mimeType: String?) {
+            if (!isTrustedAntigravityUrl(currentWebUrl)) return
+            val target = url?.trim().orEmpty()
+            if (!target.startsWith("https://", ignoreCase = true) &&
+                !target.startsWith("http://", ignoreCase = true)
+            ) {
+                return
+            }
+            runOnUiThread {
+                handleWebDownload(
+                    url = target,
+                    userAgent = CHROME_UA,
+                    contentDisposition = null,
+                    mimeType = mimeType,
+                    preferredFilename = filename
+                )
+            }
         }
     }
 

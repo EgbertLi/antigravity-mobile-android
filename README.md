@@ -4,7 +4,7 @@
 **基于开源项目深度增强的 Google Antigravity 网页版 Android 客户端（非官方第三方开源版本）。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.3.3-1A73E8.svg)](https://github.com/EgbertLi/antigravity-mobile-android/releases)
+[![Release](https://img.shields.io/badge/Release-v1.3.4-1A73E8.svg)](https://github.com/EgbertLi/antigravity-mobile-android/releases)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 
@@ -16,9 +16,11 @@
 
 ## 🇨🇳 简体中文
 
-### ✨ 主要特性（v1.3.3）
-- **`ask_question` 交互弹窗防误触与两行重排（v1.3.3 新增）**：将弹窗顶部翻页、收起/展开与关闭按钮调整为更顺手的尺寸与实体间距（展开态 `32px` / 收起态 `30px`，中性灰底、无红底、无热区外扩防误触关闭），展开态顶栏自动拆分为两行释放完整问题标题宽度；底部将 `Other` 输入行与 `Skip` / `Continue ↵` / `Submit` 胶囊按钮分排呈现并统一高度对齐，解决提交按钮变形重叠问题。
-- **底部输入框停止方块（Stop square）修复（v1.3.3 新增）**：新增纯 CSS 色块停止按钮识别（不依赖 `<svg>`），生成期间稳定维持 `40×40` 圆形外观与居中 `12×12` 红色圆角方块，避免错位为竖条圆角矩形或误把麦克风当发送钮。
+### ✨ 主要特性（v1.3.4）
+- **`Remote Control` 帧内直连文件下载与预览子框全兼容（v1.3.4 新增）**：放开 `blob:` / `about:srcdoc` 等空主机名子框脚本注入，并在全 frame `document_start` 阶段即时缓存 `URL.createObjectURL` 原始 `Blob`（防 `URL.revokeObjectURL` 抢跑）；同步拦截附着/离屏 `<a>`（含 Shadow DOM、`anchor.click()`、`dispatchEvent('click')` 与 `window.open`）直连原生 `saveBase64File` 与新增 `downloadHttpFile` 通道，彻底解决 `Remote Control` 模式下打开云端会话文件预览点击 `Download xxx.apk` / `.zip` 无响应与文件名丢失问题。
+- **`Projects` 列表快捷 `⋮` 操作按钮与 `Remote Control` 设置防假死（v1.3.4 新增）**：通过左右图标几何配对在 `Projects` 每一行 `+` 按钮左侧提供 `<span role="button">⋮</span>`（云端项目一键唤出 `Project Settings / Archive / Delete` 菜单免长按，无前端菜单的本地工作区给出友好提示与一键复制名称）；同时在 `Remote Control` 子框 `Settings` 中自动隐藏仅云端有效的 `Projects >` 并加入超时回退，避免误点吞掉 `Client Settings >`。
+- **`ask_question` 交互弹窗防误触与两行重排（v1.3.3）**：将弹窗顶部翻页、收起/展开与关闭按钮调整为更顺手的尺寸与实体间距（展开态 `32px` / 收起态 `30px`，中性灰底、无红底、无热区外扩防误触关闭），展开态顶栏自动拆分为两行释放完整问题标题宽度；底部将 `Other` 输入行与 `Skip` / `Continue ↵` / `Submit` 胶囊按钮分排呈现并统一高度对齐，解决提交按钮变形重叠问题。
+- **底部输入框停止方块（Stop square）修复（v1.3.3）**：新增纯 CSS 色块停止按钮识别（不依赖 `<svg>`），生成期间稳定维持 `40×40` 圆形外观与居中 `12×12` 红色圆角方块，避免错位为竖条圆角矩形或误把麦克风当发送钮。
 - **内嵌「额度与用量分析」原生二级页（v1.3.2）**：在控制中心（三指抽屉 & `Settings → Client Settings`）提供通用的本地自定义看板入口，以右进左出原生二级页 + **完全隔离的独立次级 `WebView`** 加载个人用量看板（不打断底层主会话、不注入主站触控脚本），首次粘贴带 `?token=...` 链接时自动持久化 Cookie 并在本机脱敏只保存纯净基础地址（公开代码零硬编码）。
 - **全文件类型预览路径自动折行 & 工具栏重排（v1.3.2）**：将文件预览工具栏原位拆为两行——第一行完整折行展示面包屑路径（覆盖 `.md`、代码、JSON、二进制等全文件类型，不再挤在窄缝里左右横滑），第二行 `Preview | Raw` 居左、右侧操作图标放大并贴齐最右边缘。
 - **`Remote Control` 主机页防误触优化（v1.3.2）**：将顶部刷新钮做成独立圆胶囊并与下方主机卡片拉开物理间距，同时为删除垃圾桶按钮挂载 Material 3 二次确认弹窗，杜绝手滑误删远程主机。
@@ -58,9 +60,11 @@
 
 ## 🌐 English
 
-### ✨ Highlights (v1.3.3)
-- **`ask_question` Prompt Card Touch Polish & 2-Row Layout (New in v1.3.3)**: Refines header expand/collapse and close buttons (`32px` expanded / `30px` collapsed, neutral gray pills, zero slop overlap) with clear physical separation to prevent accidental closes, expands the header into two rows for full-width question titles, and separates the `Other` input row from right-aligned `34px` `Skip` / `Continue ↵` / `Submit` capsules to eliminate overlap and circle-squashing bugs.
-- **Composer Stop Square Fix (New in v1.3.3)**: Detects pure-CSS Stop indicators (without `<svg>`) so the generating Stop button keeps a crisp `40×40` circular container with a centered `12×12` red rounded square instead of falling back to a stretched chip rectangle.
+### ✨ Highlights (v1.3.4)
+- **Direct In-Frame File Downloads in `Remote Control` (New in v1.3.4)**: Enables `document_start` script injection in empty-hostname preview subframes (`blob:` / `about:srcdoc`), caches created `Blob` objects at `URL.createObjectURL` to defeat immediate `URL.revokeObjectURL` races, and synchronously intercepts attached/detached `<a>` clicks (including Shadow DOM, `anchor.click()`, `dispatchEvent('click')`, and `window.open`) directly into `saveBase64File` plus a new `downloadHttpFile` bridge — restoring reliable `.apk` / `.zip` downloads with accurate filenames inside `Remote Control`.
+- **One-Tap `⋮` Project Row Menu & `Remote Control` Settings Guard (New in v1.3.4)**: Pairs left folder/cloud icons with right `+` icons across `Projects` rows to inject a `<span role="button">⋮</span>` menu button (opens native `Project Settings / Archive / Delete` menus for cloud projects with a single tap, and shows a clean Material 3 guidance dialog with one-tap name copy for local workspaces without a web menu); hides the cloud-only `Projects >` row inside `Remote Control` Settings iframes with an automatic timeout fallback.
+- **`ask_question` Prompt Card Touch Polish & 2-Row Layout (v1.3.3)**: Refines header expand/collapse and close buttons (`32px` expanded / `30px` collapsed, neutral gray pills, zero slop overlap) with clear physical separation to prevent accidental closes, expands the header into two rows for full-width question titles, and separates the `Other` input row from right-aligned `34px` `Skip` / `Continue ↵` / `Submit` capsules to eliminate overlap and circle-squashing bugs.
+- **Composer Stop Square Fix (v1.3.3)**: Detects pure-CSS Stop indicators (without `<svg>`) so the generating Stop button keeps a crisp `40×40` circular container with a centered `12×12` red rounded square instead of falling back to a stretched chip rectangle.
 - **Built-In Usage & Quota Dashboard Sub-Page (v1.3.2)**: Adds a configurable local dashboard entry inside the Control Center (3-finger sheet & `Settings → Client Settings`) backed by a horizontal native sub-page and an **isolated secondary `WebView`** (keeps the main session alive, injects no main-site scripts, automatically persists auth cookies, and strips `?token=` query parameters before saving to `SharedPreferences` — zero hardcoded private URLs or secrets).
 - **Two-Row File Preview Toolbar with Auto-Wrapping Paths (v1.3.2)**: Unwraps cramped file preview paths onto a dedicated full-width wrapping row across all file types (`.md`, source code, JSON, binaries, etc.), while keeping `Preview | Raw` on the left and enlarged action icons aligned flush right on Row 2.
 - **Remote Control Host List Safety Polish (v1.3.2)**: Visually separates the top Refresh pill from padded host cards and guards the Delete button with a Material 3 confirmation modal to prevent accidental host removal.

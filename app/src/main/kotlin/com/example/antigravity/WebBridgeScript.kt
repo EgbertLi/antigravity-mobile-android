@@ -251,6 +251,393 @@ object WebBridgeScript {
     """.trimIndent()
 
     /**
+     * Early document_start hooks (installed in ALL frames before page scripts run):
+     * 1. Cache Blob objects at URL.createObjectURL so immediate URL.revokeObjectURL calls never break async reads.
+     * 2. Intercept attached/detached <a> downloads (click, anchor.click(), anchor.dispatchEvent('click'), window.open)
+     *    synchronously in the owning frame and hand off directly to AntigravityNative (or relay via window.top).
+     */
+    private val EARLY_DOWNLOAD_HOOKS_JS: String = """
+        (function() {
+            if (window.__agEarlyDownloadInstalled) return;
+            window.__agEarlyDownloadInstalled = true;
+
+            var blobCache = window.__agBlobCache = window.__agBlobCache || {};
+            var blobCacheOrder = window.__agBlobCacheOrder = window.__agBlobCacheOrder || [];
+            var blobFilenameMap = window.__agBlobFilenameMap = window.__agBlobFilenameMap || {};
+            var claimedUrls = window.__agDirectClaimedUrls = window.__agDirectClaimedUrls || {};
+            var fileExtRe = /([A-Za-z0-9._-]+\.(apk|aab|ipa|exe|dmg|pkg|deb|rpm|pdf|zip|tar|gz|tgz|bz2|xz|rar|7z|png|jpg|jpeg|webp|gif|svg|mp4|mov|mp3|wav|ogg|txt|md|log|json|jsonl|csv|tsv|html|css|js|mjs|ts|tsx|jsx|kt|kts|py|java|go|rs|c|cpp|h|hpp|xml|yaml|yml|toml|ini|conf|sh|sql|db|sqlite|doc|docx|xls|xlsx|ppt|pptx|bin))/i;
+
+            function queryAllDeepDl(root, selector, out) {
+                out = out || [];
+                if (!root) return out;
+                try {
+                    var list = root.querySelectorAll(selector);
+                    for (var i = 0; i < list.length; i++) out.push(list[i]);
+                    var all = root.querySelectorAll('*');
+                    for (var j = 0; j < all.length; j++) {
+                        if (all[j].shadowRoot) {
+                            queryAllDeepDl(all[j].shadowRoot, selector, out);
+                        }
+                    }
+                } catch (e) {}
+                return out;
+            }
+
+            function extractFilenameFromElement(el) {
+                if (!el) return '';
+                try {
+                    var dl = (el.getAttribute && el.getAttribute('download')) ? el.getAttribute('download').trim() : '';
+                    if (dl) return dl;
+                    var fields = [
+                        (el.innerText || el.textContent || ''),
+                        (el.getAttribute && el.getAttribute('aria-label')) || '',
+                        (el.getAttribute && el.getAttribute('title')) || ''
+                    ];
+                    for (var i = 0; i < fields.length; i++) {
+                        var s = String(fields[i] || '').trim();
+                        if (!s || s.length > 260) continue;
+                        var m = s.match(fileExtRe);
+                        if (m && m[1]) return m[1];
+                    }
+                } catch (e) {}
+                return '';
+            }
+
+            function extractFilenameFromPreviewUi() {
+                try {
+                    var els = queryAllDeepDl(document, '[data-ag-file-path="1"], [role="tab"][aria-selected="true"]');
+                    for (var i = 0; i < els.length; i++) {
+                        var txt = (els[i].innerText || els[i].textContent || '').trim();
+                        if (!txt) continue;
+                        var parts = txt.split(/[\/\\>\n\r]+/);
+                        for (var p = parts.length - 1; p >= 0; p--) {
+                            var seg = (parts[p] || '').trim();
+                            var m = seg.match(fileExtRe);
+                            if (m && m[1]) return m[1];
+                        }
+                    }
+                } catch (e) {}
+                return '';
+            }
+
+            function rememberAnchorFilename(a) {
+                try {
+                    if (!a) return '';
+                    var href = String(a.href || (a.getAttribute && a.getAttribute('href')) || '').trim();
+                    var name = extractFilenameFromElement(a);
+                    if (name) {
+                        window.__agLastDownloadName = name;
+                        window.__agLastDownloadAt = Date.now();
+                        if (href) {
+                            blobFilenameMap[href] = name;
+                        }
+                    }
+                    return name;
+                } catch (e) {
+                    return '';
+                }
+            }
+
+            function resolveDirectFilename(a, urlStr) {
+                var name = extractFilenameFromElement(a);
+                if (!name && urlStr && blobFilenameMap[urlStr]) name = blobFilenameMap[urlStr];
+                if (!name && window.__agLastDownloadName && (Date.now() - (window.__agLastDownloadAt || 0)) < 15000) {
+                    name = window.__agLastDownloadName;
+                }
+                if (!name) name = extractFilenameFromPreviewUi();
+                return name || 'download';
+            }
+
+            function markDirectClaimed(urlStr) {
+                var now = Date.now();
+                for (var k in claimedUrls) {
+                    if (Object.prototype.hasOwnProperty.call(claimedUrls, k) && (now - claimedUrls[k]) > 5000) {
+                        delete claimedUrls[k];
+                    }
+                }
+                if (claimedUrls[urlStr] && (now - claimedUrls[urlStr]) < 1200) {
+                    return false;
+                }
+                claimedUrls[urlStr] = now;
+                return true;
+            }
+
+            function saveBlobViaNative(blob, finalName, mimeHint) {
+                try {
+                    if (!blob) return false;
+                    var nativeBridge = window.AntigravityNative;
+                    var canDirectNative = Boolean(nativeBridge && typeof nativeBridge.saveBase64File === 'function');
+                    var reader = new FileReader();
+                    reader.onloadend = function() {
+                        try {
+                            var dataUrl = String(reader.result || '');
+                            var outMime = String(mimeHint || blob.type || 'application/octet-stream');
+                            if (canDirectNative) {
+                                nativeBridge.saveBase64File(dataUrl, String(finalName || 'download'), outMime);
+                            } else if (window.top && window.top !== window && typeof window.top.postMessage === 'function') {
+                                window.top.postMessage({
+                                    __agCmd: 'saveBlobViaTop',
+                                    dataUrl: dataUrl,
+                                    filename: String(finalName || 'download'),
+                                    mimeType: outMime
+                                }, '*');
+                            }
+                        } catch (e) {}
+                    };
+                    reader.readAsDataURL(blob);
+                    return true;
+                } catch (e) {
+                    return false;
+                }
+            }
+
+            function saveBlobUrlDirectly(urlStr, finalName, mimeHint) {
+                var cached = blobCache[urlStr];
+                if (cached && cached.blob) {
+                    return saveBlobViaNative(cached.blob, finalName, mimeHint);
+                }
+                try {
+                    fetch(urlStr)
+                        .then(function(res) {
+                            if (!res || !res.ok) throw new Error('blob fetch failed');
+                            return res.blob();
+                        })
+                        .then(function(b) {
+                            saveBlobViaNative(b, finalName, mimeHint);
+                        })
+                        .catch(function() {});
+                    return true;
+                } catch (e) {
+                    return false;
+                }
+            }
+
+            function handleDirectAnchorDownload(a, ev) {
+                try {
+                    if (!a) return false;
+                    var rawHref = (a.getAttribute && a.getAttribute('href')) || '';
+                    var urlStr = String(a.href || rawHref || '').trim();
+                    if (!urlStr || urlStr === '#') return false;
+
+                    var nativeBridge = window.AntigravityNative;
+                    var hasNative = Boolean(nativeBridge && typeof nativeBridge.saveBase64File === 'function');
+                    var canRelayTop = Boolean(!hasNative && window.top && window.top !== window && typeof window.top.postMessage === 'function');
+                    if (!hasNative && !canRelayTop) return false;
+
+                    rememberAnchorFilename(a);
+
+                    if (urlStr.indexOf('blob:') === 0) {
+                        if (ev && ev.preventDefault) {
+                            try { ev.preventDefault(); } catch (e1) {}
+                            try { ev.stopPropagation(); } catch (e2) {}
+                        }
+                        if (!markDirectClaimed(urlStr)) return true;
+                        var finalBlobName = resolveDirectFilename(a, urlStr);
+                        saveBlobUrlDirectly(urlStr, finalBlobName, (a.getAttribute && a.getAttribute('type')) || '');
+                        return true;
+                    }
+
+                    if (urlStr.indexOf('data:') === 0 &&
+                        ((a.hasAttribute && a.hasAttribute('download')) || !a.isConnected || extractFilenameFromElement(a))
+                    ) {
+                        if (ev && ev.preventDefault) {
+                            try { ev.preventDefault(); } catch (e3) {}
+                            try { ev.stopPropagation(); } catch (e4) {}
+                        }
+                        if (!markDirectClaimed(urlStr)) return true;
+                        var finalDataName = resolveDirectFilename(a, urlStr);
+                        var dataMime = (a.getAttribute && a.getAttribute('type')) || '';
+                        if (hasNative) {
+                            nativeBridge.saveBase64File(urlStr, finalDataName, dataMime);
+                        } else if (canRelayTop) {
+                            window.top.postMessage({
+                                __agCmd: 'saveBlobViaTop',
+                                dataUrl: urlStr,
+                                filename: finalDataName,
+                                mimeType: dataMime
+                            }, '*');
+                        }
+                        return true;
+                    }
+
+                    var isChildFrame = false;
+                    try { isChildFrame = (window !== window.top); } catch (e5) { isChildFrame = true; }
+                    if (isChildFrame && /^https?:\/\/\S+/i.test(urlStr)) {
+                        var hasDlAttr = Boolean(a.hasAttribute && a.hasAttribute('download'));
+                        var anchorText = (a.innerText || a.textContent || '').trim();
+                        var looksLikeExplicitDownload = hasDlAttr || /^download\b|下载/i.test(anchorText);
+                        if (looksLikeExplicitDownload && nativeBridge && typeof nativeBridge.downloadHttpFile === 'function') {
+                            if (ev && ev.preventDefault) {
+                                try { ev.preventDefault(); } catch (e6) {}
+                                try { ev.stopPropagation(); } catch (e7) {}
+                            }
+                            if (!markDirectClaimed(urlStr)) return true;
+                            var finalHttpName = resolveDirectFilename(a, urlStr);
+                            nativeBridge.downloadHttpFile(urlStr, finalHttpName === 'download' ? '' : finalHttpName, '');
+                            return true;
+                        }
+                    }
+                } catch (e) {}
+                return false;
+            }
+
+            window.__agResolveBlobFilenameDirect = resolveDirectFilename;
+            window.__agIsBlobClaimedDirect = function(u) {
+                var ts = claimedUrls[u];
+                return Boolean(ts && (Date.now() - ts) < 1500);
+            };
+            window.__agGetCachedBlob = function(u) {
+                var c = blobCache[u];
+                return (c && c.blob) ? c.blob : null;
+            };
+
+            // 1. Cache created Blobs immediately at URL.createObjectURL before any immediate URL.revokeObjectURL
+            try {
+                if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && !URL.__agWrappedCreateObjectUrl) {
+                    var origCreateObjectUrl = URL.createObjectURL.bind(URL);
+                    URL.createObjectURL = function(obj) {
+                        var createdUrl = origCreateObjectUrl(obj);
+                        try {
+                            if (createdUrl && typeof Blob !== 'undefined' && obj instanceof Blob &&
+                                obj.size > 0 && obj.size <= 55 * 1024 * 1024
+                            ) {
+                                blobCache[createdUrl] = { blob: obj, ts: Date.now() };
+                                blobCacheOrder.push(createdUrl);
+                                while (blobCacheOrder.length > 10) {
+                                    var oldest = blobCacheOrder.shift();
+                                    if (oldest && oldest !== createdUrl) {
+                                        delete blobCache[oldest];
+                                    }
+                                }
+                                setTimeout(function() {
+                                    try { delete blobCache[createdUrl]; } catch (e) {}
+                                }, 45000);
+                            }
+                        } catch (e) {}
+                        return createdUrl;
+                    };
+                    URL.__agWrappedCreateObjectUrl = true;
+                }
+            } catch (e) {}
+
+            // 2. Capture user clicks (via composedPath for Shadow DOM) on both <a> and async Download buttons
+            try {
+                window.addEventListener('click', function(ev) {
+                    try {
+                        var anchor = null;
+                        var dlHintNode = null;
+                        var path = (ev && typeof ev.composedPath === 'function') ? ev.composedPath() : null;
+                        if (path) {
+                            for (var pi = 0; pi < path.length; pi++) {
+                                var node = path[pi];
+                                if (!node || node.nodeType !== 1) continue;
+                                var tag = (node.tagName || '').toUpperCase();
+                                if (!anchor && tag === 'A' && (node.hasAttribute('href') || node.hasAttribute('download'))) {
+                                    anchor = node;
+                                }
+                                if (!dlHintNode && (tag === 'BUTTON' || tag === 'A' ||
+                                    (node.getAttribute && (node.getAttribute('role') === 'button' || node.getAttribute('role') === 'menuitem')))) {
+                                    dlHintNode = node;
+                                }
+                            }
+                        } else if (ev && ev.target && ev.target.closest) {
+                            anchor = ev.target.closest('a[href], a[download]');
+                            dlHintNode = ev.target.closest('button, a, [role="button"], [role="menuitem"]');
+                        }
+                        if (dlHintNode) {
+                            var dTxt = (dlHintNode.innerText || dlHintNode.textContent || '') + ' ' +
+                                ((dlHintNode.getAttribute && dlHintNode.getAttribute('aria-label')) || '') + ' ' +
+                                ((dlHintNode.getAttribute && dlHintNode.getAttribute('title')) || '');
+                            if (/download|下载/i.test(dTxt)) {
+                                var hint = extractFilenameFromElement(dlHintNode) || extractFilenameFromPreviewUi();
+                                if (hint) {
+                                    window.__agLastDownloadName = hint;
+                                    window.__agLastDownloadAt = Date.now();
+                                }
+                            }
+                        }
+                        if (anchor) {
+                            handleDirectAnchorDownload(anchor, ev);
+                        }
+                    } catch (e) {}
+                }, true);
+            } catch (e) {}
+
+            // 3. Intercept programmatic anchor.click() (attached or detached <a>)
+            try {
+                if (typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype &&
+                    HTMLAnchorElement.prototype.click && !HTMLAnchorElement.prototype.__agWrappedClick
+                ) {
+                    var origAnchorClick = HTMLAnchorElement.prototype.click;
+                    HTMLAnchorElement.prototype.click = function() {
+                        if (handleDirectAnchorDownload(this, null)) {
+                            return;
+                        }
+                        return origAnchorClick.apply(this, arguments);
+                    };
+                    HTMLAnchorElement.prototype.__agWrappedClick = true;
+                }
+            } catch (e) {}
+
+            // 4. Intercept programmatic anchor.dispatchEvent(new MouseEvent('click'))
+            try {
+                if (typeof EventTarget !== 'undefined' && EventTarget.prototype &&
+                    EventTarget.prototype.dispatchEvent && !EventTarget.prototype.__agWrappedDispatch
+                ) {
+                    var origDispatchEvent = EventTarget.prototype.dispatchEvent;
+                    EventTarget.prototype.dispatchEvent = function(ev) {
+                        if (this && this.nodeType === 1 && (this.tagName || '').toUpperCase() === 'A' &&
+                            ev && ev.type === 'click'
+                        ) {
+                            if (handleDirectAnchorDownload(this, ev)) {
+                                return false;
+                            }
+                        }
+                        return origDispatchEvent.apply(this, arguments);
+                    };
+                    EventTarget.prototype.__agWrappedDispatch = true;
+                }
+            } catch (e) {}
+
+            // 5. Intercept window.open(blob:...) and window.open(data:...)
+            try {
+                if (typeof window.open === 'function' && !window.__agWrappedOpen) {
+                    var origWindowOpen = window.open;
+                    window.open = function(url) {
+                        try {
+                            var urlStr = typeof url === 'string' ? url.trim() : '';
+                            if (urlStr.indexOf('blob:') === 0 || urlStr.indexOf('data:') === 0) {
+                                var nativeBridge = window.AntigravityNative;
+                                var hasNative = Boolean(nativeBridge && typeof nativeBridge.saveBase64File === 'function');
+                                var canRelayTop = Boolean(!hasNative && window.top && window.top !== window && typeof window.top.postMessage === 'function');
+                                if (hasNative || canRelayTop) {
+                                    if (!markDirectClaimed(urlStr)) return null;
+                                    var fname = resolveDirectFilename(null, urlStr);
+                                    if (urlStr.indexOf('blob:') === 0) {
+                                        saveBlobUrlDirectly(urlStr, fname, '');
+                                    } else if (hasNative) {
+                                        nativeBridge.saveBase64File(urlStr, fname, '');
+                                    } else {
+                                        window.top.postMessage({
+                                            __agCmd: 'saveBlobViaTop',
+                                            dataUrl: urlStr,
+                                            filename: fname,
+                                            mimeType: ''
+                                        }, '*');
+                                    }
+                                    return null;
+                                }
+                            }
+                        } catch (e) {}
+                        return origWindowOpen.apply(this, arguments);
+                    };
+                    window.__agWrappedOpen = true;
+                }
+            } catch (e) {}
+        })();
+    """.trimIndent()
+
+    /**
      * Injected into WebView pages to:
      * 1. Polyfill/bridge Web Notification API & ServiceWorkerRegistration.showNotification to Android system notifications.
      * 2. Provide smart background fallback alerts when the page title or DOM indicates an approval/attention prompt.
@@ -678,97 +1065,236 @@ object WebBridgeScript {
             } catch (e) {}
 
             // 4. Capture real filenames from <a download="..."> & handle blob: URL downloads
-            var blobFilenameMap = {};
-            var lastDownloadName = '';
-            var lastDownloadAt = 0;
+            $EARLY_DOWNLOAD_HOOKS_JS
+
+            var blobFilenameMap = window.__agBlobFilenameMap = window.__agBlobFilenameMap || {};
 
             function extractNameFromAnchor(a) {
                 if (!a) return '';
                 var dl = (a.getAttribute && a.getAttribute('download')) ? a.getAttribute('download').trim() : '';
                 if (dl) return dl;
                 var txt = (a.innerText || a.textContent || '').trim();
-                var m = txt.match(/([A-Za-z0-9._-]+\.(apk|pdf|zip|tar|gz|png|jpg|jpeg|webp|gif|mp4|mp3|wav|txt|md|json|csv|html|js|ts|kt|py|java|xml|doc|docx|xls|xlsx|ppt|pptx))/i);
+                var m = txt.match(/([A-Za-z0-9._-]+\.(apk|aab|ipa|exe|dmg|pkg|deb|rpm|pdf|zip|tar|gz|tgz|bz2|xz|rar|7z|png|jpg|jpeg|webp|gif|svg|mp4|mov|mp3|wav|ogg|txt|md|log|json|jsonl|csv|tsv|html|css|js|mjs|ts|tsx|jsx|kt|kts|py|java|go|rs|c|cpp|h|hpp|xml|yaml|yml|toml|ini|conf|sh|sql|db|sqlite|doc|docx|xls|xlsx|ppt|pptx|bin))/i);
                 return m ? m[1] : '';
             }
 
-            function rememberAnchorDownload(a) {
-                try {
-                    if (!a) return;
-                    var href = (a.getAttribute && a.getAttribute('href')) || a.href || '';
-                    var name = extractNameFromAnchor(a);
-                    if (name) {
-                        lastDownloadName = name;
-                        lastDownloadAt = Date.now();
-                        if (href) {
-                            blobFilenameMap[href] = name;
+            var blobDownloadSeq = 0;
+            var pendingBlobFallbacks = {};
+            var handledBlobReqIds = {};
+
+            function pruneHandledBlobReqs() {
+                var now = Date.now();
+                for (var k in handledBlobReqIds) {
+                    if (Object.prototype.hasOwnProperty.call(handledBlobReqIds, k) && (now - handledBlobReqIds[k]) > 30000) {
+                        delete handledBlobReqIds[k];
+                    }
+                }
+            }
+
+            function findMatchingAnchorForBlob(blobUrl) {
+                var anchors = queryAllDeep(document, 'a[href]');
+                for (var i = anchors.length - 1; i >= 0; i--) {
+                    var a = anchors[i];
+                    if (a.href === blobUrl || (a.getAttribute && a.getAttribute('href') === blobUrl)) {
+                        return a;
+                    }
+                }
+                return null;
+            }
+
+            function resolveBlobFilename(blobUrl, fallbackFilename) {
+                var resolvedName = blobFilenameMap[blobUrl] || '';
+                var matchedAnchor = null;
+                if (!resolvedName) {
+                    matchedAnchor = findMatchingAnchorForBlob(blobUrl);
+                    if (matchedAnchor) {
+                        resolvedName = extractNameFromAnchor(matchedAnchor);
+                    }
+                }
+                if (!resolvedName && typeof window.__agResolveBlobFilenameDirect === 'function') {
+                    var directName = window.__agResolveBlobFilenameDirect(matchedAnchor, blobUrl);
+                    if (directName && directName !== 'download') resolvedName = directName;
+                }
+                if (!resolvedName && window.__agLastDownloadName && (Date.now() - (window.__agLastDownloadAt || 0)) < 15000) {
+                    resolvedName = window.__agLastDownloadName;
+                }
+                if (!resolvedName) {
+                    var bodyLinks = queryAllDeep(document, 'a');
+                    for (var j = bodyLinks.length - 1; j >= 0; j--) {
+                        var cand = extractNameFromAnchor(bodyLinks[j]);
+                        if (cand) {
+                            resolvedName = cand;
+                            break;
                         }
                     }
+                }
+                return resolvedName || fallbackFilename || 'download';
+            }
+
+            function broadcastToChildIframes(msg) {
+                var count = 0;
+                try {
+                    var frames = queryAllDeep(document, 'iframe');
+                    for (var fi = 0; fi < frames.length; fi++) {
+                        try {
+                            if (frames[fi].contentWindow && typeof frames[fi].contentWindow.postMessage === 'function') {
+                                frames[fi].contentWindow.postMessage(msg, '*');
+                                count++;
+                            }
+                        } catch (e2) {}
+                    }
                 } catch (e) {}
+                return count;
+            }
+
+            function writeBlobToNative(blob, finalName, mimeType, reqId, onClaimed) {
+                if (!blob) return;
+                if (reqId && handledBlobReqIds[reqId]) return;
+                if (reqId) {
+                    pruneHandledBlobReqs();
+                    handledBlobReqIds[reqId] = Date.now();
+                }
+                if (typeof onClaimed === 'function') {
+                    try { onClaimed(); } catch (e0) {}
+                }
+                var nativeBridge = window.AntigravityNative || bridge;
+                var reader = new FileReader();
+                reader.onloadend = function() {
+                    try {
+                        nativeBridge.saveBase64File(
+                            String(reader.result || ''),
+                            String(finalName),
+                            String(mimeType || blob.type || 'application/octet-stream')
+                        );
+                    } catch (e) {}
+                };
+                reader.readAsDataURL(blob);
+            }
+
+            function fetchAndSaveBlobLocally(blobUrl, fallbackFilename, mimeType, reqId, onClaimed) {
+                if (reqId && handledBlobReqIds[reqId]) return;
+                if (typeof window.__agIsBlobClaimedDirect === 'function' && window.__agIsBlobClaimedDirect(blobUrl)) {
+                    if (typeof onClaimed === 'function') {
+                        try { onClaimed(); } catch (e0) {}
+                    }
+                    return;
+                }
+                var finalName = resolveBlobFilename(blobUrl, fallbackFilename);
+                var cachedBlob = (typeof window.__agGetCachedBlob === 'function') ? window.__agGetCachedBlob(blobUrl) : null;
+                if (cachedBlob) {
+                    writeBlobToNative(cachedBlob, finalName, mimeType, reqId, onClaimed);
+                    return;
+                }
+                fetch(blobUrl)
+                    .then(function(res) {
+                        if (!res || !res.ok) throw new Error('blob fetch failed');
+                        return res.blob();
+                    })
+                    .then(function(blob) {
+                        writeBlobToNative(blob, finalName, mimeType, reqId, onClaimed);
+                    })
+                    .catch(function() {});
             }
 
             try {
-                document.addEventListener('click', function(ev) {
-                    var target = ev.target;
-                    var a = target && target.closest ? target.closest('a[href]') : null;
-                    if (a) rememberAnchorDownload(a);
-                }, true);
-            } catch (e) {}
+                window.addEventListener('message', function(ev) {
+                    var d = ev && ev.data;
+                    if (!d || typeof d !== 'object') return;
+                    if (d.__agCmd === 'saveBlobViaTop') {
+                        var isTopNow = false;
+                        try { isTopNow = (window === window.top); } catch (e0) { isTopNow = false; }
+                        if (isTopNow && d.dataUrl) {
+                            try {
+                                var nativeBridge = window.AntigravityNative || bridge;
+                                if (nativeBridge && typeof nativeBridge.saveBase64File === 'function') {
+                                    nativeBridge.saveBase64File(
+                                        String(d.dataUrl),
+                                        String(d.filename || 'download'),
+                                        String(d.mimeType || 'application/octet-stream')
+                                    );
+                                }
+                            } catch (e1) {}
+                        }
+                        return;
+                    }
+                    if (d.__agCmd === 'downloadBlobClaimed') {
+                        var cReqId = d.reqId || '';
+                        if (!cReqId) return;
+                        handledBlobReqIds[cReqId] = Date.now();
+                        var pending = pendingBlobFallbacks[cReqId];
+                        if (pending) {
+                            pending.claimed = true;
+                            if (pending.timer !== null) clearTimeout(pending.timer);
+                            delete pendingBlobFallbacks[cReqId];
+                        }
+                        broadcastToChildIframes({ __agCmd: 'downloadBlobClaimed', reqId: cReqId });
+                        return;
+                    }
+                    if (d.__agCmd === 'downloadBlob') {
+                        var reqId = d.reqId || '';
+                        var bUrl = d.blobUrl || '';
+                        if (!bUrl || (reqId && handledBlobReqIds[reqId])) return;
+                        broadcastToChildIframes(d);
 
-            try {
-                if (typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype && HTMLAnchorElement.prototype.click) {
-                    var origAnchorClick = HTMLAnchorElement.prototype.click;
-                    HTMLAnchorElement.prototype.click = function() {
-                        rememberAnchorDownload(this);
-                        return origAnchorClick.apply(this, arguments);
-                    };
-                }
+                        var cachedHere = Boolean(typeof window.__agGetCachedBlob === 'function' && window.__agGetCachedBlob(bUrl));
+                        var directOwner = Boolean(cachedHere || blobFilenameMap[bUrl] || findMatchingAnchorForBlob(bUrl));
+                        var originPrefix = (window.location && window.location.origin && window.location.origin !== 'null')
+                            ? ('blob:' + window.location.origin + '/')
+                            : '';
+                        var matchesOrigin = Boolean(
+                            (originPrefix && bUrl.indexOf(originPrefix) === 0) ||
+                            bUrl.indexOf('blob:null/') === 0
+                        );
+                        if (!directOwner && !matchesOrigin) return;
+
+                        var notifyTopClaimed = function() {
+                            if (!reqId) return;
+                            try {
+                                if (window.top && window.top !== window && typeof window.top.postMessage === 'function') {
+                                    window.top.postMessage({ __agCmd: 'downloadBlobClaimed', reqId: reqId }, '*');
+                                }
+                            } catch (e1) {}
+                        };
+
+                        if (directOwner) {
+                            fetchAndSaveBlobLocally(bUrl, d.fallbackFilename, d.mimeType, reqId, notifyTopClaimed);
+                        } else {
+                            setTimeout(function() {
+                                if (reqId && handledBlobReqIds[reqId]) return;
+                                fetchAndSaveBlobLocally(bUrl, d.fallbackFilename, d.mimeType, reqId, notifyTopClaimed);
+                            }, 60);
+                        }
+                    }
+                });
             } catch (e) {}
 
             window.__agDownloadBlob = function(blobUrl, fallbackFilename, mimeType) {
                 try {
-                    var resolvedName = blobFilenameMap[blobUrl] || '';
-                    if (!resolvedName) {
-                        var anchors = document.querySelectorAll('a[href]');
-                        for (var i = anchors.length - 1; i >= 0; i--) {
-                            var a = anchors[i];
-                            if (a.href === blobUrl || a.getAttribute('href') === blobUrl) {
-                                resolvedName = extractNameFromAnchor(a);
-                                if (resolvedName) break;
-                            }
-                        }
+                    if (!blobUrl) return;
+                    if (typeof window.__agIsBlobClaimedDirect === 'function' && window.__agIsBlobClaimedDirect(blobUrl)) return;
+                    var cachedHere = Boolean(typeof window.__agGetCachedBlob === 'function' && window.__agGetCachedBlob(blobUrl));
+                    var localOwned = Boolean(cachedHere || blobFilenameMap[blobUrl] || findMatchingAnchorForBlob(blobUrl));
+                    var childFrames = queryAllDeep(document, 'iframe');
+                    if (localOwned || childFrames.length === 0) {
+                        fetchAndSaveBlobLocally(blobUrl, fallbackFilename, mimeType, '', null);
+                        return;
                     }
-                    if (!resolvedName && lastDownloadName && (Date.now() - lastDownloadAt) < 10000) {
-                        resolvedName = lastDownloadName;
-                    }
-                    if (!resolvedName) {
-                        // Also check page text for 'Download <filename>' links as last resort
-                        var bodyLinks = document.querySelectorAll('a');
-                        for (var j = bodyLinks.length - 1; j >= 0; j--) {
-                            var cand = extractNameFromAnchor(bodyLinks[j]);
-                            if (cand) {
-                                resolvedName = cand;
-                                break;
-                            }
-                        }
-                    }
-                    var finalName = resolvedName || fallbackFilename || 'download';
 
-                    fetch(blobUrl)
-                        .then(function(res) { return res.blob(); })
-                        .then(function(blob) {
-                            var reader = new FileReader();
-                            reader.onloadend = function() {
-                                try {
-                                    bridge.saveBase64File(
-                                        String(reader.result || ''),
-                                        String(finalName),
-                                        String(mimeType || blob.type || 'application/octet-stream')
-                                    );
-                                } catch (e) {}
-                            };
-                            reader.readAsDataURL(blob);
-                        })
-                        .catch(function() {});
+                    var reqId = 'blob_' + Date.now() + '_' + (++blobDownloadSeq);
+                    pendingBlobFallbacks[reqId] = { claimed: false, timer: null };
+                    broadcastToChildIframes({
+                        __agCmd: 'downloadBlob',
+                        reqId: reqId,
+                        blobUrl: blobUrl,
+                        fallbackFilename: fallbackFilename || '',
+                        mimeType: mimeType || ''
+                    });
+                    pendingBlobFallbacks[reqId].timer = setTimeout(function() {
+                        var entry = pendingBlobFallbacks[reqId];
+                        delete pendingBlobFallbacks[reqId];
+                        if (!entry || entry.claimed || handledBlobReqIds[reqId]) return;
+                        fetchAndSaveBlobLocally(blobUrl, fallbackFilename, mimeType, reqId, null);
+                    }, 350);
                 } catch (e) {}
             };
 
@@ -2297,6 +2823,11 @@ object WebBridgeScript {
                         }
                         adaptOpenDialogs();
                         var elapsed = Date.now() - psEnteredAt;
+                        if (!psDesktopSeen && elapsed >= 2200) {
+                            exitProjectSettingsMode();
+                            setTimeout(injectProjectsRowIntoMobileSettings, 120);
+                            return;
+                        }
                         var grace = psDesktopSeen ? 400 : 2000;
                         if (!psClosingRequested && elapsed < grace) return;
                         if (getVisibleDialogs().length === 0) {
@@ -2341,9 +2872,12 @@ object WebBridgeScript {
                 function injectProjectsRowIntoMobileSettings() {
                     try {
                         if (psModeActive) return;
+                        var isChildFrame = false;
+                        try { isChildFrame = (window !== window.top); } catch (e) { isChildFrame = true; }
+                        var needProjectsEntry = !isChildFrame;
                         var hasProjectsEntry = Boolean(document.querySelector('[data-ag-ps-mobile-entry="1"]'));
                         var hasClientEntry = Boolean(document.querySelector('[data-ag-client-settings-entry="1"]'));
-                        if (hasProjectsEntry && hasClientEntry) return;
+                        if ((!needProjectsEntry || hasProjectsEntry) && hasClientEntry) return;
                         var dialogs = getVisibleDialogs();
                         for (var i = 0; i < dialogs.length; i++) {
                             var dlg = dialogs[i];
@@ -2376,27 +2910,31 @@ object WebBridgeScript {
                             }
                             if (!rowEl.parentElement) continue;
 
-                            var anchorAfterModels = rowEl.parentElement.querySelector('[data-ag-ps-mobile-entry="1"]');
-                            if (!anchorAfterModels) {
-                                var cloned = rowEl.cloneNode(true);
-                                cloned.setAttribute('data-ag-ps-mobile-entry', '1');
-                                if (cloned.id) cloned.removeAttribute('id');
-                                var walker = document.createTreeWalker(cloned, NodeFilter.SHOW_TEXT, null);
-                                var tn = walker.nextNode();
-                                while (tn) {
-                                    if (/^models$/i.test((tn.nodeValue || '').trim())) {
-                                        tn.nodeValue = 'Projects';
-                                        break;
+                            var anchorAfterModels = rowEl;
+                            if (needProjectsEntry) {
+                                var existingProj = rowEl.parentElement.querySelector('[data-ag-ps-mobile-entry="1"]');
+                                if (!existingProj) {
+                                    var cloned = rowEl.cloneNode(true);
+                                    cloned.setAttribute('data-ag-ps-mobile-entry', '1');
+                                    if (cloned.id) cloned.removeAttribute('id');
+                                    var walker = document.createTreeWalker(cloned, NodeFilter.SHOW_TEXT, null);
+                                    var tn = walker.nextNode();
+                                    while (tn) {
+                                        if (/^models$/i.test((tn.nodeValue || '').trim())) {
+                                            tn.nodeValue = 'Projects';
+                                            break;
+                                        }
+                                        tn = walker.nextNode();
                                     }
-                                    tn = walker.nextNode();
+                                    cloned.addEventListener('click', function(ev) {
+                                        ev.preventDefault();
+                                        ev.stopPropagation();
+                                        triggerProjectSettingsEnter(true);
+                                    });
+                                    rowEl.insertAdjacentElement('afterend', cloned);
+                                    existingProj = cloned;
                                 }
-                                cloned.addEventListener('click', function(ev) {
-                                    ev.preventDefault();
-                                    ev.stopPropagation();
-                                    triggerProjectSettingsEnter(true);
-                                });
-                                rowEl.insertAdjacentElement('afterend', cloned);
-                                anchorAfterModels = cloned;
+                                anchorAfterModels = existingProj;
                             }
 
                             if (!rowEl.parentElement.querySelector('[data-ag-client-settings-entry="1"]') &&
@@ -4120,6 +4658,7 @@ object WebBridgeScript {
                                 var sel = sEls[se];
                                 if (!isElVisible(sel) || isFormToggle(sel) || isInsideProjectSettings(sel) || isAvatarOrProfileButton(sel)) continue;
                                 if (sel.__agTouchGen === scanGen) continue;
+                                if (sel.getAttribute('data-ag-proj-more') === '1' || sel.getAttribute('data-ag-proj-native-more') === '1') continue;
                                 if (sel.closest && sel.closest('[role="dialog"], [role="menu"], [role="listbox"], [data-ag-aq-card="1"]')) continue;
 
                                 var ser = sel.getBoundingClientRect();
@@ -4667,6 +5206,46 @@ object WebBridgeScript {
                             '  min-width: 0 !important;' +
                             '  max-width: 100% !important;' +
                             '  margin-left: 0 !important;' +
+                            '}' +
+                            '[data-ag-proj-more="1"] {' +
+                            '  width: 30px !important;' +
+                            '  height: 30px !important;' +
+                            '  min-width: 30px !important;' +
+                            '  min-height: 30px !important;' +
+                            '  padding: 0 !important;' +
+                            '  border: none !important;' +
+                            '  border-radius: 8px !important;' +
+                            '  background: transparent !important;' +
+                            '  color: inherit !important;' +
+                            '  opacity: 0.72 !important;' +
+                            '  display: inline-flex !important;' +
+                            '  align-items: center !important;' +
+                            '  justify-content: center !important;' +
+                            '  flex-shrink: 0 !important;' +
+                            '  cursor: pointer !important;' +
+                            '  touch-action: manipulation !important;' +
+                            '  -webkit-tap-highlight-color: transparent !important;' +
+                            '  transition: background-color 120ms ease, opacity 120ms ease, transform 90ms ease !important;' +
+                            '}' +
+                            '[data-ag-proj-more="1"]:active {' +
+                            '  background-color: rgba(128, 128, 128, 0.16) !important;' +
+                            '  opacity: 1 !important;' +
+                            '  transform: scale(0.94) !important;' +
+                            '}' +
+                            '[data-ag-proj-native-more="1"] {' +
+                            '  opacity: 0.78 !important;' +
+                            '  visibility: visible !important;' +
+                            '  pointer-events: auto !important;' +
+                            '  width: 30px !important;' +
+                            '  height: 30px !important;' +
+                            '  min-width: 30px !important;' +
+                            '  min-height: 30px !important;' +
+                            '  margin-right: 4px !important;' +
+                            '  display: inline-flex !important;' +
+                            '  align-items: center !important;' +
+                            '  justify-content: center !important;' +
+                            '  border-radius: 8px !important;' +
+                            '  flex-shrink: 0 !important;' +
                             '}';
                         (document.head || document.documentElement).appendChild(style);
                     }
@@ -4975,6 +5554,7 @@ object WebBridgeScript {
                             rebalanceTopBarAfterFeedbackHide();
                             enhanceFilePreviewToolbar(vw);
                             enhanceRemoteControlHostList(vw);
+                            enhanceProjectRowMenus(vw);
                         } catch (e) {}
                     }
 
@@ -5715,6 +6295,608 @@ object WebBridgeScript {
                         } catch (e) {}
                     }
 
+                    function getCleanProjectLabelText(root) {
+                        var out = [];
+                        var iconRe = /(material-icons|material-symbols|google-symbols|mat-icon|lucide|codicon)/i;
+                        var srRe = /\b(sr-only|visually-hidden|cdk-visually-hidden|screen-reader)\b/i;
+                        function walk(n) {
+                            if (!n) return;
+                            try {
+                                if (n.nodeType === 3) {
+                                    var t = (n.nodeValue || '').trim();
+                                    if (t) out.push(t);
+                                    return;
+                                }
+                                if (n.nodeType !== 1) return;
+                                var tag = (n.tagName || '').toUpperCase();
+                                if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG' || tag === 'MAT-ICON') return;
+                                var cls = typeof n.className === 'string' ? n.className : '';
+                                if (iconRe.test(cls) || srRe.test(cls)) return;
+                                var cs = window.getComputedStyle(n);
+                                if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) return;
+                                if (cs.clip === 'rect(0px, 0px, 0px, 0px)') return;
+                                if (cs.fontFamily && /(material|symbols|icons)/i.test(cs.fontFamily)) return;
+                                if (n.shadowRoot) {
+                                    observePolishShadowRoot(n.shadowRoot);
+                                    walk(n.shadowRoot);
+                                }
+                                var kids = n.childNodes || [];
+                                for (var i = 0; i < kids.length; i++) walk(kids[i]);
+                            } catch (e) {}
+                        }
+                        walk(root);
+                        return out.join(' ').replace(/\s+/g, ' ').trim();
+                    }
+
+                    function deepContainsNode(anc, node) {
+                        var cur = node;
+                        var guard = 0;
+                        while (cur && guard < 40) {
+                            if (cur === anc) return true;
+                            cur = parentOrHost(cur);
+                            guard++;
+                        }
+                        return false;
+                    }
+
+                    function findLowestCommonAnc(a, b) {
+                        var chain = [];
+                        var curA = a;
+                        var gA = 0;
+                        while (curA && curA !== document.body && curA !== document.documentElement && gA < 30) {
+                            chain.push(curA);
+                            curA = parentOrHost(curA);
+                            gA++;
+                        }
+                        var curB = b;
+                        var gB = 0;
+                        while (curB && curB !== document.body && curB !== document.documentElement && gB < 30) {
+                            if (chain.indexOf(curB) !== -1) return curB;
+                            curB = parentOrHost(curB);
+                            gB++;
+                        }
+                        return null;
+                    }
+
+                    function isAnyNativeMenuVisible() {
+                        try {
+                            var menus = queryAllDeepForPolish(document.documentElement || document, '[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-floating-ui-portal]');
+                            for (var i = 0; i < menus.length; i++) {
+                                var m = menus[i];
+                                if (m.id === 'ag-rc-del-confirm-backdrop' || m.id === 'ag-proj-nomenu-backdrop') continue;
+                                var mr = m.getBoundingClientRect();
+                                if (mr.width <= 20 || mr.height <= 20) continue;
+                                var cs = window.getComputedStyle(m);
+                                if (cs && cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') >= 0.05) {
+                                    return true;
+                                }
+                            }
+                        } catch (e) {}
+                        return false;
+                    }
+
+                    function showRemoteWorkspaceNoMenuDialog(projectName) {
+                        var existing = document.getElementById('ag-proj-nomenu-backdrop');
+                        if (existing && existing.parentNode) {
+                            existing.parentNode.removeChild(existing);
+                        }
+                        var isLight = false;
+                        try {
+                            var bg = window.getComputedStyle(document.body || document.documentElement).backgroundColor || '';
+                            var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+                            if (m) {
+                                var lum = 0.299 * parseInt(m[1], 10) + 0.587 * parseInt(m[2], 10) + 0.114 * parseInt(m[3], 10);
+                                isLight = lum > 140;
+                            }
+                        } catch (e) {}
+
+                        var backdrop = document.createElement('div');
+                        backdrop.id = 'ag-proj-nomenu-backdrop';
+                        backdrop.setAttribute('role', 'dialog');
+                        backdrop.setAttribute('aria-modal', 'true');
+                        backdrop.style.cssText =
+                            'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;' +
+                            'padding:24px;background:rgba(0,0,0,0.52);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);';
+
+                        var card = document.createElement('div');
+                        card.style.cssText = isLight
+                            ? 'width:100%;max-width:332px;border-radius:20px;padding:20px 20px 16px;background:#FFFFFF;border:1px solid rgba(0,0,0,0.08);box-shadow:0 16px 40px rgba(0,0,0,0.18);color:#1F1F1F;font-family:system-ui,-apple-system,sans-serif;'
+                            : 'width:100%;max-width:332px;border-radius:20px;padding:20px 20px 16px;background:#1E2026;border:1px solid rgba(255,255,255,0.10);box-shadow:0 16px 40px rgba(0,0,0,0.45);color:#F1F3F5;font-family:system-ui,-apple-system,sans-serif;';
+
+                        var title = document.createElement('div');
+                        title.textContent = '无法在前端移除本地工作区';
+                        title.style.cssText = 'font-size:16.5px;font-weight:600;margin-bottom:8px;letter-spacing:-0.2px;';
+
+                        var desc = document.createElement('div');
+                        var namePart = projectName ? ('「' + projectName + '」') : '该工作区';
+                        desc.textContent =
+                            '官方网页端仅对云端项目（☁️）提供「Project Settings / Delete Project」右键菜单；' + namePart +
+                            ' 这类 📁 本地工作区目录由远程主机本地配置维护，网页端当前未开放前端移除按钮。\n\n' +
+                            '如需隐藏，请在远程主机上移除对应本地项目记录后点顶部刷新（↻）。';
+                        desc.style.cssText = isLight
+                            ? 'font-size:13.5px;line-height:1.55;color:#5F6368;margin-bottom:18px;white-space:pre-line;'
+                            : 'font-size:13.5px;line-height:1.55;color:#9AA0A6;margin-bottom:18px;white-space:pre-line;';
+
+                        var btnRow = document.createElement('div');
+                        btnRow.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;';
+
+                        function closeDialog() {
+                            if (backdrop.parentNode) {
+                                backdrop.parentNode.removeChild(backdrop);
+                            }
+                        }
+
+                        if (projectName) {
+                            var copyBtn = document.createElement('button');
+                            copyBtn.type = 'button';
+                            copyBtn.textContent = '复制名称';
+                            copyBtn.style.cssText = isLight
+                                ? 'flex:1;height:40px;border-radius:999px;border:1px solid rgba(0,0,0,0.14);background:#F1F3F4;color:#1F1F1F;font-size:14px;font-weight:500;cursor:pointer;'
+                                : 'flex:1;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:#282B33;color:#E8EAED;font-size:14px;font-weight:500;cursor:pointer;';
+                            copyBtn.addEventListener('click', function(e) {
+                                e.stopPropagation();
+                                try {
+                                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                                        navigator.clipboard.writeText(projectName);
+                                    }
+                                } catch (e0) {}
+                                copyBtn.textContent = '已复制';
+                                setTimeout(closeDialog, 500);
+                            });
+                            btnRow.appendChild(copyBtn);
+                        }
+
+                        var okBtn = document.createElement('button');
+                        okBtn.type = 'button';
+                        okBtn.textContent = '知道了';
+                        okBtn.style.cssText = isLight
+                            ? 'flex:1;height:40px;border-radius:999px;border:1px solid rgba(26,115,232,0.28);background:rgba(26,115,232,0.12);color:#1A73E8;font-size:14px;font-weight:600;cursor:pointer;'
+                            : 'flex:1;height:40px;border-radius:999px;border:1px solid rgba(138,180,248,0.32);background:rgba(138,180,248,0.16);color:#8AB4F8;font-size:14px;font-weight:600;cursor:pointer;';
+                        okBtn.addEventListener('click', function(e) {
+                            e.stopPropagation();
+                            closeDialog();
+                        });
+
+                        backdrop.addEventListener('click', function(e) {
+                            if (e.target === backdrop) closeDialog();
+                        });
+
+                        btnRow.appendChild(okBtn);
+                        card.appendChild(title);
+                        card.appendChild(desc);
+                        card.appendChild(btnRow);
+                        backdrop.appendChild(card);
+                        (document.body || document.documentElement).appendChild(backdrop);
+                    }
+
+                    function enhanceProjectRowMenus(vw) {
+                        try {
+                            if (document.documentElement && document.documentElement.classList.contains('ag-ps-active')) return;
+                            var vh = (document.documentElement && document.documentElement.clientHeight) || window.innerHeight || 800;
+
+                            // 1. Locate "Projects" lower bound and optional "Conversations" / Composer upper bounds
+                            var projectsBottom = null;
+                            var convCandidates = [];
+                            var labels = queryAllDeepForPolish(document.documentElement || document, 'button, summary, a, span, div, h1, h2, h3, h4, h5, h6, p, label');
+                            for (var li = 0; li < labels.length; li++) {
+                                var lbl = labels[li];
+                                if (lbl.childElementCount > 4) continue;
+                                if (lbl.closest && lbl.closest('header, [role="dialog"], [role="menu"], [role="listbox"], [data-ag-ps-dialog="1"]')) continue;
+                                var lt = getCleanProjectLabelText(lbl).replace(/[\s▾⌄∨^<>›‹]+$/g, '').trim();
+                                if (!lt || lt.length > 28) continue;
+                                var isProjHdr = /^projects$/i.test(lt);
+                                var isConvHdr = /^(recent\s+)?conversations$/i.test(lt);
+                                if (!isProjHdr && !isConvHdr) continue;
+                                var lr = lbl.getBoundingClientRect();
+                                if (lr.width < 28 || lr.height < 12 || lr.height > 52 || lr.top < 0 || lr.top > vh - 72 || lr.left > vw * 0.45) continue;
+                                if (isProjHdr && (projectsBottom === null || lr.bottom < projectsBottom)) {
+                                    projectsBottom = lr.bottom;
+                                } else if (isConvHdr) {
+                                    convCandidates.push(lr.top);
+                                }
+                            }
+                            if (projectsBottom === null) return;
+
+                            var convTop = null;
+                            for (var ci = 0; ci < convCandidates.length; ci++) {
+                                if (convCandidates[ci] > projectsBottom && (convTop === null || convCandidates[ci] < convTop)) {
+                                    convTop = convCandidates[ci];
+                                }
+                            }
+
+                            var composerTop = null;
+                            var inputs = queryAllDeepForPolish(document.documentElement || document, 'textarea, [contenteditable="true"]');
+                            for (var ii = 0; ii < inputs.length; ii++) {
+                                var inp = inputs[ii];
+                                if (inp.closest && inp.closest('[role="dialog"], [role="menu"], [data-ag-aq-card="1"], [data-ag-ps-dialog="1"]')) continue;
+                                var ir = inp.getBoundingClientRect();
+                                if (ir.width < 80 || ir.height < 12 || ir.top < vh - 260) continue;
+                                var cWalk = parentOrHost(inp);
+                                for (var cd = 0; cd < 5 && cWalk && cWalk !== document.body && cWalk !== document.documentElement; cd++) {
+                                    var cwr = cWalk.getBoundingClientRect();
+                                    if (cwr.width >= vw * 0.65 && cwr.height >= 44 && cwr.height <= 240 && cwr.top >= vh - 260) {
+                                        if (composerTop === null || cwr.top < composerTop) composerTop = cwr.top;
+                                    }
+                                    cWalk = parentOrHost(cWalk);
+                                }
+                            }
+
+                            var yMin = projectsBottom + 2;
+                            var yMax = convTop !== null ? (convTop - 4) : (composerTop !== null ? (composerTop - 4) : (vh - 56));
+                            if (yMax <= yMin + 10) return;
+
+                            // 2. Collect geometric left icons (📁/☁️) and right icons (+) within [yMin, yMax]
+                            function isInsideExcludedZone(el) {
+                                if (el.closest && el.closest(
+                                    '[data-ag-proj-more="1"], [data-ag-proj-native-more="1"], header, [role="menu"], [role="listbox"], ' +
+                                    '[role="dialog"], [data-ag-ps-dialog="1"], [data-ag-aq-card="1"], [data-ag-remote-card="1"], [data-ag-touch^="composer"]'
+                                )) {
+                                    return true;
+                                }
+                                var cur = el;
+                                for (var d = 0; d < 6 && cur && cur !== document.body && cur !== document.documentElement; d++) {
+                                    if (cur.getAttribute && (cur.getAttribute('data-ag-proj-more') === '1' || cur.getAttribute('data-ag-proj-native-more') === '1')) {
+                                        return true;
+                                    }
+                                    var r = cur.getBoundingClientRect();
+                                    if (r.height <= 240 && r.width >= vw * 0.55 && cur.querySelector && cur.querySelector('textarea, [contenteditable="true"]')) {
+                                        return true;
+                                    }
+                                    cur = parentOrHost(cur);
+                                }
+                                return false;
+                            }
+
+                            var iconNodes = queryAllDeepForPolish(
+                                document.documentElement || document,
+                                'svg, mat-icon, .material-icons, [class*="material-symbols"], [class*="google-symbols"], [class*="codicon"]'
+                            );
+                            var leftIcons = [];
+                            var rightIcons = [];
+
+                            for (var ni = 0; ni < iconNodes.length; ni++) {
+                                var node = iconNodes[ni];
+                                if (isInsideExcludedZone(node)) continue;
+                                // Skip nested icon element if a parent icon element is also in iconNodes
+                                var pCheck = parentOrHost(node);
+                                var isNestedIcon = false;
+                                if (pCheck && iconNodes.indexOf(pCheck) !== -1) isNestedIcon = true;
+                                if (isNestedIcon) continue;
+
+                                var cs = null;
+                                try { cs = window.getComputedStyle(node); } catch (e) {}
+                                if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) continue;
+
+                                var nr = node.getBoundingClientRect();
+                                if (nr.width < 7 || nr.height < 7) continue;
+                                var cy = nr.top + nr.height / 2;
+                                if (cy < yMin || cy > yMax) continue;
+
+                                if (nr.width <= 34 && nr.height <= 34 && nr.left >= 4 && nr.left <= 72) {
+                                    leftIcons.push({ el: node, rect: nr, cy: cy });
+                                } else if (nr.width <= 46 && nr.height <= 46 && nr.right >= vw * 0.75 && nr.left >= vw * 0.65) {
+                                    rightIcons.push({ el: node, rect: nr, cy: cy });
+                                }
+                            }
+
+                            // Also include literal '+' text leaf controls if the + button uses plain text instead of SVG
+                            var textPlusNodes = queryAllDeepForPolish(document.documentElement || document, 'button, [role="button"], span, div');
+                            for (var ti = 0; ti < textPlusNodes.length; ti++) {
+                                var tp = textPlusNodes[ti];
+                                if (tp.childElementCount > 0 || isInsideExcludedZone(tp)) continue;
+                                var tTxt = (tp.textContent || '').trim();
+                                if (!/^[+＋]$|^add$/i.test(tTxt)) continue;
+                                var tpr = tp.getBoundingClientRect();
+                                var tpCy = tpr.top + tpr.height / 2;
+                                if (tpr.width < 7 || tpr.width > 46 || tpr.height < 7 || tpr.height > 46) continue;
+                                if (tpr.right < vw * 0.75 || tpr.left < vw * 0.65 || tpCy < yMin || tpCy > yMax) continue;
+                                rightIcons.push({ el: tp, rect: tpr, cy: tpCy });
+                            }
+
+                            // 3. Pair each left folder/cloud icon with the rightmost '+' icon on the same horizontal band
+                            for (var li2 = 0; li2 < leftIcons.length; li2++) {
+                                var leftItem = leftIcons[li2];
+                                var bestRight = null;
+                                for (var ri = 0; ri < rightIcons.length; ri++) {
+                                    var rItem = rightIcons[ri];
+                                    if (Math.abs(rItem.cy - leftItem.cy) <= 14) {
+                                        if (!bestRight || rItem.rect.right > bestRight.rect.right) {
+                                            bestRight = rItem;
+                                        }
+                                    }
+                                }
+                                if (!bestRight) continue;
+
+                                var commonRow = findLowestCommonAnc(leftItem.el, bestRight.el);
+                                if (!commonRow) continue;
+                                var commonRect = commonRow.getBoundingClientRect();
+                                if (commonRect.width < vw * 0.55) continue;
+
+                                // Resolve compact clickable unit around '+' strictly below commonRow
+                                var plusUnit = bestRight.el;
+                                var pWalk = parentOrHost(bestRight.el);
+                                while (pWalk && pWalk !== commonRow && !deepContainsNode(pWalk, leftItem.el)) {
+                                    var pwr = pWalk.getBoundingClientRect();
+                                    if (pwr.width <= 64 && pwr.height <= 56) {
+                                        plusUnit = pWalk;
+                                        pWalk = parentOrHost(pWalk);
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                if (!plusUnit.parentNode) continue;
+
+                                // Resolve left/title header sub-row strictly below commonRow (or commonRow if single header row)
+                                var titleRow = leftItem.el;
+                                var tWalk = parentOrHost(leftItem.el);
+                                while (tWalk && tWalk !== commonRow && !deepContainsNode(tWalk, plusUnit)) {
+                                    var twr = tWalk.getBoundingClientRect();
+                                    if (twr.height <= 64) {
+                                        titleRow = tWalk;
+                                        tWalk = parentOrHost(tWalk);
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                if (titleRow === leftItem.el || commonRect.height <= 64) {
+                                    titleRow = commonRow;
+                                }
+
+                                var projectName = getCleanProjectLabelText(titleRow);
+                                if (!projectName && titleRow !== commonRow) {
+                                    projectName = getCleanProjectLabelText(commonRow);
+                                }
+                                if (!projectName || /^(projects|conversations|automations|plugins|remote control|customizations)$/i.test(projectName)) {
+                                    continue;
+                                }
+
+                                // Priority 1: Reveal any hidden native hover/more button already mounted in this row's header band
+                                var rowBtns = queryButtonsDeepForPolish(commonRow);
+                                var hasNativeMore = false;
+                                for (var rbi = 0; rbi < rowBtns.length; rbi++) {
+                                    var rb = rowBtns[rbi];
+                                    if (rb === plusUnit || deepContainsNode(rb, plusUnit) || deepContainsNode(rb, leftItem.el)) continue;
+                                    if (rb.getAttribute('data-ag-proj-more') === '1') continue;
+                                    var rbMeta = [
+                                        rb.getAttribute('aria-label') || '',
+                                        rb.getAttribute('title') || '',
+                                        typeof rb.className === 'string' ? rb.className : ''
+                                    ].join(' ');
+                                    var rbCs = null;
+                                    try { rbCs = window.getComputedStyle(rb); } catch (e) {}
+                                    var rbr = rb.getBoundingClientRect();
+                                    var parR = rb.parentElement ? rb.parentElement.getBoundingClientRect() : commonRect;
+                                    var inHeaderBand = (rbr.height > 2 ? (rbr.top <= leftItem.cy + 24) : (parR.height <= 64 && parR.top <= leftItem.cy + 24));
+                                    if (!inHeaderBand) continue;
+
+                                    var rbVisTxt = getCleanProjectLabelText(rb);
+                                    var looksHoverHidden = Boolean(
+                                        rbVisTxt.length <= 3 && (
+                                            (rbCs && (rbCs.display === 'none' || rbCs.visibility === 'hidden' || parseFloat(rbCs.opacity || '1') < 0.25)) ||
+                                            /group-hover|opacity-0|invisible/i.test(rbMeta)
+                                        )
+                                    );
+                                    var isRightAction = Boolean(
+                                        rbVisTxt.length <= 3 && rbr.width <= 48 && rbr.height <= 48 &&
+                                        rbr.left >= commonRect.left + commonRect.width * 0.45 &&
+                                        /more|option|menu|remove|delete|setting|action|更多|删除|移除/i.test(rbMeta)
+                                    );
+                                    if (looksHoverHidden || isRightAction) {
+                                        rb.setAttribute('data-ag-proj-native-more', '1');
+                                        setImp(rb, 'display', 'inline-flex');
+                                        setImp(rb, 'opacity', '0.78');
+                                        setImp(rb, 'visibility', 'visible');
+                                        setImp(rb, 'pointer-events', 'auto');
+                                        hasNativeMore = true;
+                                    }
+                                }
+                                if (hasNativeMore) {
+                                    var staleList = queryAllDeepForPolish(commonRow, '[data-ag-proj-more="1"]');
+                                    for (var sl = 0; sl < staleList.length; sl++) {
+                                        if (staleList[sl].parentNode) staleList[sl].parentNode.removeChild(staleList[sl]);
+                                    }
+                                    continue;
+                                }
+
+                                // Helper to position injected ⋮ cleanly for all 3 CSS layout modes
+                                function positionMoreBtn(btnEl, anchorEl) {
+                                    var plusCs = null;
+                                    try { plusCs = window.getComputedStyle(anchorEl); } catch (e) {}
+                                    var isAbs = Boolean(plusCs && (plusCs.position === 'absolute' || plusCs.position === 'fixed'));
+                                    if (isAbs) {
+                                        var posAnc = anchorEl.offsetParent || anchorEl.parentElement || commonRow;
+                                        var posRect = posAnc.getBoundingClientRect();
+                                        var pRect = anchorEl.getBoundingClientRect();
+                                        var rOff = Math.max(0, Math.round(posRect.right - pRect.left + 6));
+                                        var tOff = Math.round((pRect.top + pRect.height / 2) - posRect.top - 15);
+                                        setImp(btnEl, 'position', 'absolute');
+                                        setImp(btnEl, 'right', rOff + 'px');
+                                        setImp(btnEl, 'top', tOff + 'px');
+                                        setImp(btnEl, 'margin', '0');
+                                        setImp(btnEl, 'z-index', '5');
+                                    } else {
+                                        var pParent = anchorEl.parentElement;
+                                        var ppRect = pParent ? pParent.getBoundingClientRect() : null;
+                                        if (ppRect && ppRect.width > 0 && ppRect.width < vw * 0.45) {
+                                            try {
+                                                var ppCs = window.getComputedStyle(pParent);
+                                                if (ppCs && ppCs.display !== 'flex' && ppCs.display !== 'inline-flex') {
+                                                    setImp(pParent, 'display', 'inline-flex');
+                                                }
+                                                setImp(pParent, 'align-items', 'center');
+                                            } catch (e1) {}
+                                            setImp(btnEl, 'margin', '0 4px 0 0');
+                                        } else {
+                                            setImp(btnEl, 'margin', '0 6px 0 auto');
+                                        }
+                                    }
+                                }
+
+                                // Avoid duplicate injection if already connected inside this row
+                                var existingMore = null;
+                                var rowMores = queryAllDeepForPolish(commonRow, '[data-ag-proj-more="1"]');
+                                for (var em = 0; em < rowMores.length; em++) {
+                                    if (rowMores[em].parentNode) {
+                                        existingMore = rowMores[em];
+                                        break;
+                                    }
+                                }
+                                if (existingMore) {
+                                    positionMoreBtn(existingMore, plusUnit);
+                                    continue;
+                                }
+
+                                // Priority 2: Inject a <span role="button"> ⋮ icon next to '+' (avoids nested <button> issues)
+                                var moreBtn = document.createElement('span');
+                                moreBtn.setAttribute('role', 'button');
+                                moreBtn.setAttribute('tabindex', '0');
+                                moreBtn.setAttribute('data-ag-proj-more', '1');
+                                moreBtn.setAttribute('aria-label', 'Project options');
+
+                                var plusColor = 'inherit';
+                                try { plusColor = window.getComputedStyle(plusUnit).color || 'inherit'; } catch (e) {}
+                                setImp(moreBtn, 'width', '30px');
+                                setImp(moreBtn, 'height', '30px');
+                                setImp(moreBtn, 'min-width', '30px');
+                                setImp(moreBtn, 'min-height', '30px');
+                                setImp(moreBtn, 'padding', '0');
+                                setImp(moreBtn, 'border', 'none');
+                                setImp(moreBtn, 'border-radius', '8px');
+                                setImp(moreBtn, 'background', 'transparent');
+                                setImp(moreBtn, 'color', plusColor);
+                                setImp(moreBtn, 'opacity', '0.72');
+                                setImp(moreBtn, 'display', 'inline-flex');
+                                setImp(moreBtn, 'align-items', 'center');
+                                setImp(moreBtn, 'justify-content', 'center');
+                                setImp(moreBtn, 'flex-shrink', '0');
+                                setImp(moreBtn, 'cursor', 'pointer');
+                                setImp(moreBtn, 'touch-action', 'manipulation');
+                                positionMoreBtn(moreBtn, plusUnit);
+
+                                var svgNS = 'http://www.w3.org/2000/svg';
+                                var svg = document.createElementNS(svgNS, 'svg');
+                                svg.setAttribute('viewBox', '0 0 24 24');
+                                svg.setAttribute('width', '18');
+                                svg.setAttribute('height', '18');
+                                svg.setAttribute('fill', 'currentColor');
+                                svg.setAttribute('aria-hidden', 'true');
+                                var dotYs = ['5', '12', '19'];
+                                for (var di = 0; di < dotYs.length; di++) {
+                                    var dot = document.createElementNS(svgNS, 'circle');
+                                    dot.setAttribute('cx', '12');
+                                    dot.setAttribute('cy', dotYs[di]);
+                                    dot.setAttribute('r', '1.7');
+                                    svg.appendChild(dot);
+                                }
+                                moreBtn.appendChild(svg);
+
+                                (function(targetRow, targetTitleRow, targetPlus, triggerBtn, projLabel, iconCy) {
+                                    function stopParentPress(ev) {
+                                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                                    }
+                                    triggerBtn.addEventListener('pointerdown', stopParentPress, true);
+                                    triggerBtn.addEventListener('mousedown', stopParentPress, true);
+                                    triggerBtn.addEventListener('touchstart', stopParentPress, true);
+
+                                    function invokeProjectMenu(ev) {
+                                        if (ev) {
+                                            if (ev.preventDefault) ev.preventDefault();
+                                            if (ev.stopPropagation) ev.stopPropagation();
+                                        }
+                                        try {
+                                            var trRect = triggerBtn.getBoundingClientRect();
+                                            var tRowRect = targetTitleRow.getBoundingClientRect();
+                                            var cx = Math.max(24, Math.min(vw - 24, Math.round(trRect.left - 10)));
+                                            var cy = Math.max(40, Math.min(vh - 40, Math.round(tRowRect.top + Math.min(tRowRect.height, 44) / 2)));
+
+                                            var textTarget = targetTitleRow;
+                                            var tKids = targetTitleRow.children || [];
+                                            for (var ki = 0; ki < tKids.length; ki++) {
+                                                var k = tKids[ki];
+                                                if (k === triggerBtn || k === targetPlus || deepContainsNode(k, triggerBtn) || deepContainsNode(k, targetPlus)) continue;
+                                                if (getCleanProjectLabelText(k).length > 0) {
+                                                    textTarget = k;
+                                                    break;
+                                                }
+                                            }
+
+                                            // Step A: Probe hover-mounted native buttons first
+                                            var hoverTargets = [targetTitleRow];
+                                            if (targetRow !== targetTitleRow) hoverTargets.push(targetRow);
+                                            var hoverEvs = ['pointerover', 'pointerenter', 'mouseover', 'mouseenter'];
+                                            for (var ht = 0; ht < hoverTargets.length; ht++) {
+                                                for (var hi = 0; hi < hoverEvs.length; hi++) {
+                                                    try {
+                                                        hoverTargets[ht].dispatchEvent(new MouseEvent(hoverEvs[hi], {
+                                                            bubbles: hoverEvs[hi] === 'mouseover' || hoverEvs[hi] === 'pointerover',
+                                                            cancelable: true,
+                                                            composed: true,
+                                                            clientX: cx,
+                                                            clientY: cy
+                                                        }));
+                                                    } catch (e1) {}
+                                                }
+                                            }
+
+                                            setTimeout(function() {
+                                                try {
+                                                    var afterBtns = queryButtonsDeepForPolish(targetRow);
+                                                    for (var ai = 0; ai < afterBtns.length; ai++) {
+                                                        var ab = afterBtns[ai];
+                                                        if (ab === targetPlus || ab === triggerBtn || ab === targetTitleRow ||
+                                                            deepContainsNode(ab, targetPlus) || ab.getAttribute('data-ag-proj-more') === '1') {
+                                                            continue;
+                                                        }
+                                                        var abr = ab.getBoundingClientRect();
+                                                        if (abr.width >= 10 && abr.height >= 10 && abr.width <= 54 && abr.height <= 54 && abr.top <= iconCy + 24) {
+                                                            ab.click();
+                                                            return;
+                                                        }
+                                                    }
+
+                                                    // Step B: Dispatch desktop right-click contextmenu event on title, titleRow, and commonRow
+                                                    var cmTargets = [textTarget];
+                                                    if (cmTargets.indexOf(targetTitleRow) === -1) cmTargets.push(targetTitleRow);
+                                                    if (cmTargets.indexOf(targetRow) === -1) cmTargets.push(targetRow);
+                                                    for (var cti = 0; cti < cmTargets.length; cti++) {
+                                                        var cm = new MouseEvent('contextmenu', {
+                                                            bubbles: true,
+                                                            cancelable: true,
+                                                            composed: true,
+                                                            view: window,
+                                                            button: 2,
+                                                            buttons: 2,
+                                                            clientX: cx,
+                                                            clientY: cy
+                                                        });
+                                                        cmTargets[cti].dispatchEvent(cm);
+                                                        if (cm.defaultPrevented) break;
+                                                    }
+
+                                                    // Step C: If web frontend mounted no menu (e.g. local workspace rows without frontend remove UI), inform user cleanly
+                                                    setTimeout(function() {
+                                                        if (!isAnyNativeMenuVisible()) {
+                                                            showRemoteWorkspaceNoMenuDialog(projLabel);
+                                                        }
+                                                    }, 160);
+                                                } catch (e2) {}
+                                            }, 35);
+                                        } catch (e0) {}
+                                    }
+
+                                    triggerBtn.addEventListener('click', invokeProjectMenu, true);
+                                    triggerBtn.addEventListener('keydown', function(ev) {
+                                        if (ev && (ev.key === 'Enter' || ev.key === ' ')) {
+                                            invokeProjectMenu(ev);
+                                        }
+                                    }, true);
+                                })(commonRow, titleRow, plusUnit, moreBtn, projectName, leftItem.cy);
+
+                                plusUnit.parentNode.insertBefore(moreBtn, plusUnit);
+                            }
+                        } catch (e) {}
+                    }
+
                     window.addEventListener('message', function(ev) {
                         var d = ev && ev.data;
                         if (!d || typeof d !== 'object') return;
@@ -5783,8 +6965,8 @@ object WebBridgeScript {
     val DOCUMENT_START_ALL_FRAMES_SHIM_JS: String = """
         (function() {
             var h = (window.location && window.location.hostname || '').toLowerCase();
-            if (!h) return;
-            if (h === 'accounts.google.com' ||
+            if (h && (
+                h === 'accounts.google.com' ||
                 h === 'myaccount.google.com' ||
                 h === 'ogs.google.com' ||
                 h === 'apis.google.com' ||
@@ -5792,12 +6974,14 @@ object WebBridgeScript {
                 h.indexOf('gstatic.com') !== -1 ||
                 h.indexOf('doubleclick.') !== -1 ||
                 h.indexOf('youtube.com') !== -1 ||
-                h.indexOf('youtu.be') !== -1) {
+                h.indexOf('youtu.be') !== -1
+            )) {
                 return;
             }
             var isTop = false;
             try { isTop = (window === window.top); } catch (e) { isTop = false; }
             if (isTop) {
+                if (!h) return;
                 var isTrustedTop = (
                     h === 'localhost' ||
                     h === '127.0.0.1' ||
@@ -5810,6 +6994,7 @@ object WebBridgeScript {
                 );
                 if (!isTrustedTop) return;
             }
+            $EARLY_DOWNLOAD_HOOKS_JS
             function bootAgShim() {
                 if (window.__agNativeBridgeInstalled) return;
                 if (!window.AntigravityNative) return;

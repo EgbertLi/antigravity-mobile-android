@@ -11,8 +11,8 @@ android {
     applicationId = "com.google.antigravity.mobile"
     minSdk = 24
     targetSdk = 34
-    versionCode = 42
-    versionName = "1.3.3"
+    versionCode = 48
+    versionName = "1.3.4"
   }
 
   buildTypes {
